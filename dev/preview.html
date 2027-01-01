@@ -2,11 +2,12 @@
 <html lang="en"><meta charset="utf-8"><title>Deck Command preview</title>
 <style>
   body { margin: 0; background: #0b0f14; color: #dcdedf; font: 14px "Motiva Sans", "Segoe UI", sans-serif; display: flex; justify-content: center; }
-  #qam { width: 300px; min-height: 100vh; background: #0e141b; }
-  #title { padding: 14px 16px 6px; font-size: 20px; font-weight: 700; color: #fff; }
+  /* The Deck's interface is 854x534 units; the top bar, footer and plugin title leave about this much. */
+  #qam { width: 300px; height: 454px; background: #0e141b; display: flex; flex-direction: column; } #scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 0 20px; scrollbar-width: none; }
+  #title { height: 48px; box-sizing: border-box; padding: 16px 16px 0; font-size: 20px; font-weight: 700; color: #fff; }
   .sec { padding: 0 16px 10px; } .sec > h3 { font-size: 12px; letter-spacing: .4px; text-transform: uppercase; margin: 14px 0 4px; color: #fff; }
   .field { padding: 9px 0; border-bottom: 1px solid rgba(255,255,255,.08); } .field.none { border: 0; }
-  .line { display: flex; justify-content: space-between; align-items: center; gap: 8px; } .desc { font-size: 12px; color: #8b929a; margin-top: 3px; overflow-wrap: anywhere; }
+  #qam { flex: none; } .slider { box-sizing: border-box; min-height: 70px; } .line { display: flex; justify-content: space-between; align-items: center; gap: 8px; } .desc { font-size: 12px; color: #8b929a; margin-top: 3px; overflow-wrap: anywhere; }
   input[type=range] { width: 100%; margin: 8px 0 0; } select { width: 100%; margin-top: 6px; padding: 8px; background: #23262e; color: #fff; border: 0; border-radius: 2px; }
   button { background: #23262e; color: #fff; border: 0; border-radius: 2px; padding: 9px; width: 100%; font: inherit; cursor: pointer; } button:disabled { opacity: .45; }
   button:focus-visible, select:focus-visible { outline: 2px solid #fff; }
@@ -14,18 +15,20 @@
   #modal:empty { display: none; } .card { background: #23262e; padding: 20px; width: 380px; } .card button { background: #3d4450; margin-top: 10px; }
   #toasts { position: fixed; left: 12px; bottom: 12px; } .toast { background: #23262e; padding: 10px 14px; margin-top: 6px; border-left: 3px solid #1a9fff; }
 </style>
-<div id="qam"><div id="title"></div><div id="root"></div></div><div id="modal"></div><div id="toasts"></div>
+<div id="qam"><div id="title"></div><div id="scroll"><div id="root"></div></div></div><div id="modal"></div><div id="toasts"></div>
 <script src="/react.js"></script><script src="/react-dom.js"></script>
 <script>
 const h = React.createElement;
 window.SP_REACT = React; window.SP_REACTDOM = ReactDOM;
 const jsx = (type, props, key) => h(type, key === undefined ? props : { ...props, key });
 window.SP_JSX = { jsx, jsxs: (t, { children, ...p }, k) => h(t, k === undefined ? p : { ...p, key: k }, ...children), Fragment: React.Fragment };
-const Row = ({ label, description, bottomSeparator, children, right }) => h("div", { className: "field " + (bottomSeparator ?? "") },
+const Row = ({ label, description, bottomSeparator, children, right, kind }) => h("div", { className: "field " + (bottomSeparator ?? "") + (kind ?? "") },
   h("div", { className: "line" }, h("span", null, label), right), children, description && h("div", { className: "desc" }, description));
-const strip = ({ "flow-children": a, noFocusRing, onOKActionDescription, ...p }) => p;
+const strip = ({ "flow-children": a, noFocusRing, onOKActionDescription, onCancelActionDescription, onCancelButton, ...p }) =>
+  onCancelButton ? { ...p, onKeyDown: (e) => e.key === "Escape" && onCancelButton(e) } : p;
 const modalRoot = ReactDOM.createRoot(document.getElementById("modal"));
-const close = () => modalRoot.render(null);
+let opener = null; // like Steam, a closing dialog gives focus back
+const close = () => { modalRoot.render(null); opener?.focus(); };
 window.DFL = {
   Router: { MainRunningApp: null }, staticClasses: { Title: "title" },
   Focusable: (p) => h("div", strip(p)), DialogButton: (p) => h("button", strip(p)),
@@ -33,7 +36,7 @@ window.DFL = {
   PanelSectionRow: ({ children }) => h("div", null, children),
   Field: (p) => h(Row, { ...p, children: null, right: p.children }),
   ToggleField: (p) => h(Row, { ...p, right: h("input", { type: "checkbox", "aria-label": String(p.label), checked: p.checked, disabled: p.disabled, onChange: (e) => p.onChange(e.target.checked) }) }),
-  SliderField: (p) => h(Row, { ...p, right: p.showValue && h("span", null, p.value + (p.valueSuffix ?? "")) },
+  SliderField: (p) => h(Row, { ...p, kind: " slider", right: p.showValue && h("span", null, p.value + (p.valueSuffix ?? "")) },
     h("input", { type: "range", "aria-label": String(p.label ?? "value"), value: p.value, min: p.min, max: p.max, step: p.step, disabled: p.disabled, onChange: (e) => p.onChange(Number(e.target.value)) })),
   DropdownItem: (p) => h(Row, p, h("select", { "aria-label": String(p.label), disabled: p.disabled, value: p.rgOptions.findIndex((o) => o.data === p.selectedOption),
     onChange: (e) => p.onChange(p.rgOptions[e.target.value]) }, h("option", { value: -1, hidden: true }, p.strDefaultLabel), p.rgOptions.map((o, i) => h("option", { key: i, value: i }, o.label)))),
@@ -41,7 +44,7 @@ window.DFL = {
   ModalRoot: ({ children }) => h("div", { className: "card" }, children),
   ConfirmModal: (p) => h("div", { className: "card" }, h("h2", null, p.strTitle), h("p", null, p.strDescription),
     h("button", { onClick: () => { p.closeModal(); p.onOK(); } }, p.strOKButtonText), h("button", { onClick: p.closeModal }, "Cancel")),
-  showModal: (el) => modalRoot.render(React.cloneElement(el, { closeModal: close })),
+  showModal: (el) => { opener = document.activeElement; modalRoot.render(React.cloneElement(el, { closeModal: close })); },
 };
 const call = async (name, ...args) => {
   const r = await (await fetch("/" + name, { method: "POST", body: JSON.stringify(args) })).json();
@@ -78,5 +81,13 @@ import("/index.js").then((m) => {
   const p = m.default();
   document.getElementById("title").append("Deck Command");
   ReactDOM.createRoot(document.getElementById("root")).render(p.content);
+  // ?open=Fan or ?open=System,Storage goes straight to a screen, for screenshots.
+  const path = (new URLSearchParams(location.search).get("open") ?? "").split(",").filter(Boolean);
+  const step = () => {
+    const el = path.length && [...document.querySelectorAll("button:not(:disabled)")].find((b) => [b.textContent, b.ariaLabel].includes(path[0]));
+    if (el) { el.click(); path.shift(); }
+    if (path.length) setTimeout(step, 100); else document.activeElement.blur();
+  };
+  setTimeout(step, 300);
 });
 </script></html>

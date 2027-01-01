@@ -229,7 +229,8 @@ class Hw:
             "wh_now": round(now, 2),
             "wh_full": round(full, 2),
             "wh_design": round(design, 2),
-            "health": round(100 * full / design) if design else None,
+            # Healthy batteries often hold a little more than their rated size.
+            "health": min(100, round(100 * full / design)) if design else None,
             "cycles": get("cycle_count"),
         }
 

@@ -11,7 +11,7 @@ export interface LaunchToggle {
 export const LAUNCH_TOGGLES: LaunchToggle[] = [
   { id: "hide-deck", label: "Hide Steam Deck", description: "Unlocks settings some games hide or lock on Deck", env: ["SteamDeck", "0"] },
   { id: "wined3d", label: "OpenGL renderer", description: "Try this if an old DirectX game shows a black screen", env: ["PROTON_USE_WINED3D", "1"] },
-  { id: "dx11", label: "Ask for DirectX 11", description: "Can fix stutter in games that support -dx11", arg: "-dx11" },
+  { id: "dx11", label: "Ask for DirectX 11", description: "Can fix stutter in games that support it", arg: "-dx11" },
   { id: "laa", label: "More memory for 32-bit games", description: "Helps older, heavily modded games", env: ["PROTON_FORCE_LARGE_ADDRESS_AWARE", "1"] },
   { id: "no-fsync", label: "Turn off fsync", description: "Try this if a game freezes at random", env: ["PROTON_NO_FSYNC", "1"] },
   { id: "no-esync", label: "Turn off esync", description: "Use together with fsync off", env: ["PROTON_NO_ESYNC", "1"] },

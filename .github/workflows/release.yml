@@ -46,5 +46,8 @@ jobs:
           if gh release view "$version" >/dev/null 2>&1; then
             echo "$version is already released. Raise the version in package.json to publish a new one."
           else
-            gh release create "$version" out/deck-command.zip --target "$GITHUB_SHA" --title "Deck Command $version" --generate-notes
+            # The release notes are this version's section of the changelog. The plugin shows them too.
+            awk -v want="## ${version#v}" '/^## /{on = $0 == want; next} on' CHANGELOG.md > notes.md
+            test -s notes.md || echo "See the commits for what changed." > notes.md
+            gh release create "$version" out/deck-command.zip --target "$GITHUB_SHA" --title "Deck Command $version" --notes-file notes.md
           fi

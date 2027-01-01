@@ -1,11 +1,12 @@
-import { Field, PanelSection, PanelSectionRow, SliderField, ToggleField } from "@decky/ui";
+import { SliderField } from "@decky/ui";
 import { useEffect, useState } from "react";
 import { api, attempt, installUpdate, type State, type StorageOverview, type SystemInfo } from "../api";
-import { power } from "../steam";
+import type { TabProps } from "../index";
+import { power, setBrightness, setVolume, type Volume, watchBrightness, watchVolume } from "../steam";
 import { setState, update, useDebounced } from "../store";
-import { Buttons, bytes, confirm, Note } from "../ui";
+import { Buttons, bytes, Cell, confirm, Detail, Grid, Note, Stats, Switch } from "../ui";
 
-function Updates({ state }: { state: State }) {
+function Updates({ state, back }: { state: State; back: () => void }) {
   const { update: u, config } = state;
   const [busy, setBusy] = useState<"" | "check" | "install">("");
   const act = async (kind: "check" | "install", work: () => Promise<unknown>) => {
@@ -14,101 +15,112 @@ function Updates({ state }: { state: State }) {
     setBusy("");
   };
   if (!u.repo) {
-    return <Note>Version {u.current}. This copy can't update itself. Install the zip from your GitHub releases page once to turn updates on.</Note>;
+    return <Detail title="Updates" onBack={back}><Note>Version {u.current}. This copy can't update itself. Install the zip from the GitHub releases page once to turn updates on.</Note></Detail>;
   }
   return (
-    <>
-      <Note>
-        {u.version ? `Version ${u.version} is ready. You have ${u.current}.` : `Version ${u.current}.${u.checked ? " You're up to date." : ""}`}
-      </Note>
-      {u.version && u.notes && <Note><span style={{ whiteSpace: "pre-wrap" }}>{u.notes}</span></Note>}
-      <Buttons items={[
+    <Detail title="Updates" onBack={back}>
+      <Note>{u.version ? `Version ${u.version} is ready. You have ${u.current}.` : `You have version ${u.current}.${u.checked ? " It's the newest." : ""}`}</Note>
+      <Buttons cols={1} items={[
         ...(u.version ? [{ label: busy === "install" ? "Downloading…" : "Update", disabled: !!busy, onClick: () => void act("install", installUpdate) }] : []),
         { label: busy === "check" ? "Checking…" : "Check for updates", disabled: !!busy, onClick: () => void act("check", () => api.checkUpdate().then(setState)) },
       ]} />
-      <PanelSectionRow>
-        <ToggleField label="Check every day" description="Asks GitHub for the newest version. You confirm before anything installs." checked={config.updates.auto}
-          onChange={(on) => update(api.setAutoUpdate(on))} />
-      </PanelSectionRow>
-    </>
+      <Switch label="Check every day" hint="You confirm before anything installs" on={config.updates.auto} onChange={(on) => update(api.setAutoUpdate(on))} />
+      {u.version && u.notes && <Note><span style={{ whiteSpace: "pre-wrap" }}>{u.notes}</span></Note>}
+    </Detail>
   );
 }
 
-export function System({ state }: { state: State }) {
+const slider = { min: 0, max: 100, showValue: true, valueSuffix: "%", bottomSeparator: "none" } as const;
+
+export function System({ state }: TabProps) {
+  const [view, open] = useState<string | null>(null);
   const [info, setInfo] = useState<SystemInfo | null>(null);
   const [storage, setStorage] = useState<StorageOverview | null>(null);
   const [cleaning, setCleaning] = useState(false);
+  const [brightness, showBrightness] = useState<number | null>(null);
+  const [volume, showVolume] = useState<Volume | null>(null);
   const [led, setLed] = useDebounced(state.led ?? 100, (v) => update(api.setLed(v)));
   const refresh = (work: Promise<SystemInfo>) => attempt(work).then((next) => next && setInfo(next));
   useEffect(() => {
     refresh(api.systemInfo());
     attempt(api.storageOverview()).then((next) => next && setStorage(next));
+    const stop = [watchBrightness(showBrightness), watchVolume(showVolume)];
+    return () => stop.forEach((fn) => fn());
   }, []);
+  const back = () => open(null);
   const clean = async () => {
     setCleaning(true);
     const next = await attempt(api.cleanLeftovers());
     if (next) setStorage(next);
     setCleaning(false);
   };
-  return (
-    <>
-      <PanelSection title="Power menu">
-        <Buttons items={[
+
+  if (view === "updates") return <Updates state={state} back={back} />;
+  if (view === "screen") {
+    return (
+      <Detail title="Screen, sound and light" onBack={back}>
+        {brightness !== null && <SliderField {...slider} label="Brightness" value={Math.round(brightness * 100)} step={1} onChange={(v) => { showBrightness(v / 100); setBrightness(v / 100); }} />}
+        {volume && <SliderField {...slider} label="Volume" value={Math.round(volume.value * 100)} step={1} onChange={(v) => { showVolume({ ...volume, value: v / 100 }); setVolume(volume.device, v / 100); }} />}
+        {state.caps.led && <SliderField {...slider} label="Power light" value={led} step={5} onChange={setLed} />}
+      </Detail>
+    );
+  }
+  if (view === "power") {
+    return (
+      <Detail title="Power menu" onBack={back}>
+        <Buttons cols={1} items={[
           { label: "Sleep", onClick: () => void power.sleep() },
+          { label: "Restart Steam", onClick: () => confirm("Restart Steam?", "Any running game closes. This fixes most menu glitches.", "Restart Steam", power.restartSteam) },
+          { label: "Desktop mode", onClick: () => confirm("Switch to desktop mode?", "Any running game closes.", "Switch", power.desktop) },
           { label: "Restart", onClick: () => confirm("Restart the Deck?", "Unsaved game progress is lost.", "Restart", power.restart) },
           { label: "Shut down", onClick: () => confirm("Shut down the Deck?", "Unsaved game progress is lost.", "Shut down", power.shutdown) },
         ]} />
-        <Buttons items={[
-          { label: "Restart Steam", onClick: () => confirm("Restart Steam?", "Any running game closes. This fixes most menu glitches.", "Restart Steam", power.restartSteam) },
-          { label: "Desktop mode", onClick: () => confirm("Switch to desktop mode?", "Any running game closes.", "Switch", power.desktop) },
-        ]} />
-      </PanelSection>
-      <PanelSection title="Device">
-        {state.caps.led && (
-          <PanelSectionRow>
-            <SliderField label="Power light" value={led} min={0} max={100} step={5} showValue valueSuffix="%" onChange={setLed} />
-          </PanelSectionRow>
-        )}
-        {info?.wifi_powersave != null && (
-          <PanelSectionRow>
-            <ToggleField label="Wi-Fi power saving" description="Turn off for smoother streaming and online play" checked={info.wifi_powersave}
-              onChange={(on) => refresh(api.setWifiPowersave(on))} />
-          </PanelSectionRow>
-        )}
-        {info && (
-          <PanelSectionRow>
-            <ToggleField label="Remote access (SSH)" description="Lets computers on your network log in. Set a password in desktop mode first." checked={info.ssh}
-              onChange={(on) => on
-                ? confirm("Turn on remote access?", "Anyone on your network who knows your Deck's password can log in. It stays on after a restart.", "Turn on", () => void refresh(api.setSsh(true)))
-                : void refresh(api.setSsh(false))} />
-          </PanelSectionRow>
-        )}
-      </PanelSection>
-      <PanelSection title="Storage">
-        {!storage && <Note>Measuring…</Note>}
-        {storage?.disks.map((d) => (
-          <PanelSectionRow key={d.name + d.total}><Field label={d.name} description={`of ${bytes(d.total)}`} focusable>{bytes(d.free)} free</Field></PanelSectionRow>
-        ))}
-        {storage && (storage.leftover_count > 0
-          ? (
-            <>
-              <Note>{storage.leftover_count} uninstalled {storage.leftover_count === 1 ? "game" : "games"} left shader files behind ({bytes(storage.leftover_bytes)}).</Note>
-              <Buttons items={[{ label: cleaning ? "Cleaning…" : "Clean up", disabled: cleaning, onClick: clean }]} />
-            </>
-          )
-          : <Note>No shader files left behind by uninstalled games.</Note>)}
-      </PanelSection>
-      <PanelSection title="Updates"><Updates state={state} /></PanelSection>
-      <PanelSection title="Deck Command">
-        <PanelSectionRow>
-          <ToggleField label="Turned on" description="Off gives every setting back to Steam" checked={state.config.enabled} onChange={(on) => update(api.setEnabled(on))} />
-        </PanelSectionRow>
+      </Detail>
+    );
+  }
+  if (view === "network") {
+    return (
+      <Detail title="Network" onBack={back}>
+        {info?.wifi_powersave != null && <Switch label="Wi-Fi power saving" hint="Turn off for smoother streaming and online play" on={info.wifi_powersave} onChange={(on) => refresh(api.setWifiPowersave(on))} />}
+        {info && <Switch label="Remote access (SSH)" hint="Lets computers on your network log in. Set a password in desktop mode first" on={info.ssh}
+          onChange={(on) => on
+            ? confirm("Turn on remote access?", "Anyone on your network who knows your Deck's password can log in. It stays on after a restart.", "Turn on", () => void refresh(api.setSsh(true)))
+            : void refresh(api.setSsh(false))} />}
+      </Detail>
+    );
+  }
+  if (view === "storage" && storage) {
+    return (
+      <Detail title="Storage" onBack={back}>
+        <Stats cols={1} items={storage.disks.map((d) => [`${d.name}, ${bytes(d.total)} in total`, `${bytes(d.free)} free`])} />
+        <Note>{storage.leftover_count
+          ? `${storage.leftover_count} uninstalled ${storage.leftover_count === 1 ? "game" : "games"} left shader files behind (${bytes(storage.leftover_bytes)}).`
+          : "Uninstalled games left no shader files behind."}</Note>
+        {storage.leftover_count > 0 && <Buttons items={[{ label: cleaning ? "Cleaning…" : "Clean up", disabled: cleaning, onClick: clean }]} />}
+      </Detail>
+    );
+  }
+  if (view === "about") {
+    return (
+      <Detail title="Deck Command" onBack={back}>
+        <Switch label="Turned on" hint="Off gives every setting back to Steam" on={state.config.enabled} onChange={(on) => update(api.setEnabled(on))} />
+        {info && <Note>{info.model}<br />{info.os}<br />Kernel {info.kernel ?? "unknown"}<br />BIOS {info.bios ?? "unknown"}<br />Deck Command {state.update.current}</Note>}
         <Buttons items={[{
           label: "Reset everything",
           onClick: () => confirm("Reset Deck Command?", "Deletes your profiles, fan curves, game choices and power use history. Your games are not touched.", "Reset", () => update(api.resetSettings()), true),
         }]} />
-        {info && <Note>{info.model}, {info.os}<br />Kernel {info.kernel ?? "unknown"}<br />BIOS {info.bios ?? "unknown"}</Note>}
-      </PanelSection>
-    </>
+      </Detail>
+    );
+  }
+  const free = storage?.disks[0];
+  return (
+    <Grid>
+      <Cell label="Screen and sound" value={brightness === null ? "Open" : `Brightness ${Math.round(brightness * 100)}%`} onClick={() => open("screen")} />
+      <Cell label="Power menu" value="Sleep, restart…" onClick={() => open("power")} />
+      <Cell label="Network" value={info?.wifi_powersave == null ? "Open" : `Wi-Fi saving ${info.wifi_powersave ? "on" : "off"}`} onClick={() => open("network")} />
+      <Cell label="Storage" value={free ? `${bytes(free.free)} free` : "Measuring…"} disabled={!storage} onClick={() => open("storage")} />
+      <Cell label="Updates" value={state.update.version ? `${state.update.version} is ready` : `Version ${state.update.current}`} onClick={() => open("updates")} />
+      <Cell label="Deck Command" value={state.config.enabled ? "On" : "Off"} onClick={() => open("about")} />
+    </Grid>
   );
 }

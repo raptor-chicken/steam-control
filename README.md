@@ -3,23 +3,29 @@
 A control center for the Steam Deck (LCD and OLED) in Decky Loader, inspired by
 [Armada Control](https://armadaos.dev/using-armada/armada-control/). It is original code for Deck hardware.
 
+![The six tabs of Deck Command](docs/screens.png)
+
+*Screenshots from the PC preview, with simulated readings.*
+
+Every screen fits the Quick Access panel, so there is next to no scrolling: press a tile to open that setting, and **B** to go back.
+
 It changes nothing until you choose a profile, and turning it off gives every setting back to Steam.
 
 ## Install
 
 1. Install [Decky Loader](https://decky.xyz) on the Deck.
-2. Download `deck-command.zip` from the latest GitHub release, or copy it to the Deck (USB stick, SD card or network).
-3. Open the Decky menu, press the gear, and turn on **Developer mode** under General.
+2. In desktop mode, download [deck-command.zip](https://github.com/raptor-chicken/steam-control/releases/latest/download/deck-command.zip). Don't unzip it.
+3. Back in gaming mode, open the Decky menu, press the gear, and turn on **Developer mode** under General.
 4. Under **Developer**, choose **Install Plugin from ZIP File** and pick the zip.
 
 ## Updates
 
-Installed from a GitHub release, Deck Command looks for a new version every day (you can turn that off) and when you
-press **Check for updates** in the System tab. It downloads the zip, checks it against GitHub's SHA-256, and only then
+See [what's new](CHANGELOG.md). Installed from a GitHub release, Deck Command looks for a new version every day (you can turn that off) and when you
+press **Check for updates** under System > Updates. The System tab turns yellow when one is ready. It downloads the zip, checks it against GitHub's SHA-256, and only then
 opens Decky's install prompt. Profiles and fan curves are kept.
 
-To publish a version: raise `version` in `package.json` (`npm version 1.2.0 --no-git-tag-version`) and push to `main`.
-GitHub tests it, builds the zip and creates the release. The repository must be public.
+To publish a version: raise `version` in `package.json` (`npm version 1.3.0 --no-git-tag-version`), add a section for it
+to `CHANGELOG.md`, and push to `main`. GitHub tests it, builds the zip and creates the release. The repository must be public.
 
 Anyone who can push to the repository can run code on your Deck as root, so protect that account with two-factor login.
 
@@ -27,12 +33,12 @@ Anyone who can push to the repository can run code on your Deck as root, so prot
 
 | Tab | What it does |
 | --- | --- |
-| Home | Pick a profile, give the running game its own, live readings, brightness and volume |
+| Home | Pick a profile, give the running game its own, live readings |
 | Power | Profiles: power limit (3-15 W), GPU range, CPU cap, boost, SMT, energy preference, governor, fan curve. Automatic switching on charger or low battery |
 | Fan | Draw fan curves by touch or slider, with the live fan speed on the graph |
 | Battery | Health, charge limit, playtime target, and the real power use of each game |
 | Games | Proton version, resolution, launch option switches, shader cache, Proton file reset with backup |
-| System | Power menu, power light, Wi-Fi power saving, SSH, storage clean-up |
+| System | Brightness, volume and power light, power menu, updates, Wi-Fi power saving, SSH, storage clean-up |
 
 Which profile wins: low battery, then the game's own, then charger, then your default.
 

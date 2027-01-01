@@ -35,8 +35,8 @@ export function useTelemetry(): Telemetry | null {
         const next = await api.getTelemetry();
         if (stopped) return;
         setData(next);
-        // Automation switched profiles in the background: refresh the rest too.
-        if (state && (next.active !== state.active || next.reason !== state.reason)) setState(await api.getState());
+        // A profile switched or a playtime target ended in the background: refresh the rest too.
+        if (state && (next.active !== state.active || next.reason !== state.reason || !next.playtime !== !state.playtime)) setState(await api.getState());
       } catch (e) {
         console.error("[Deck Command] telemetry", e);
       }

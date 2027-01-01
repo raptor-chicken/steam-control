@@ -399,6 +399,10 @@ class Hardware(Base):
         t = self.hw.telemetry()
         self.assertEqual((t["apu_watts"], t["gpu_percent"], t["gpu_mhz"], t["cpu_mhz"]), (9.0, 71, 800, 2100))
 
+    def test_health_never_passes_100(self):
+        self.hw.put(f"{BAT}/charge_full", 5252000)  # 101% of the rated size
+        self.assertEqual(self.hw.battery()["health"], 100)
+
     def test_charge_limit_and_led(self):
         self.hw.set_charge_limit(80)
         self.hw.set_led(30)

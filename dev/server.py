@@ -129,6 +129,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        self.path = self.path.split("?")[0]
         if self.path == "/events":
             out, events[:] = json.dumps(events), []
             return self.reply(200, out.encode(), "application/json")

@@ -11,9 +11,13 @@ import { Games } from "./tabs/Games";
 import { Home } from "./tabs/Home";
 import { Power } from "./tabs/Power";
 import { System } from "./tabs/System";
-import { CSS, Note, reasonText } from "./ui";
+import { CSS, forgetOpened, Note, reasonText, Warning } from "./ui";
 
-const TABS: { id: string; label: string; icon: ReactNode; view: FC<{ state: State }> }[] = [
+export interface TabProps {
+  state: State;
+  go: (tab: string) => void;
+}
+const TABS: { id: string; label: string; icon: ReactNode; view: FC<TabProps> }[] = [
   { id: "home", label: "Home", icon: <FaHome />, view: Home },
   { id: "power", label: "Power", icon: <FaBolt />, view: Power },
   { id: "fan", label: "Fan", icon: <FaFan />, view: Fan },
@@ -25,23 +29,28 @@ let lastTab = "home";
 
 function Content() {
   const state = useAppState();
-  const [id, setId] = useState(lastTab);
+  // The counter remounts a tab when its button is pressed again, which returns to its first screen.
+  const [at, setAt] = useState({ tab: lastTab, visit: 0 });
   useEffect(() => void update(api.getState()), []);
-  const tab = TABS.find((t) => t.id === id) ?? TABS[0];
-  const View = tab.view;
+  const go = (tab: string) => {
+    lastTab = tab;
+    forgetOpened();
+    setAt((was) => ({ tab, visit: was.visit + 1 }));
+  };
+  const View = (TABS.find((t) => t.id === at.tab) ?? TABS[0]).view;
   return (
-    <>
+    <div className="dc">
       <style>{CSS}</style>
-      <Focusable className="dc-tabs" flow-children="row">
+      <Focusable className="dc-line dc-tabs" flow-children="row">
         {TABS.map((t) => (
-          <DialogButton key={t.id} className={`dc-tab${t.id === id ? " dc-on" : ""}`} aria-label={t.label}
-            onOKActionDescription={`Open ${t.label}`} onClick={() => { lastTab = t.id; setId(t.id); }}>
-            {t.icon}
+          <DialogButton key={t.id} className={`dc-tab${t.id === at.tab ? " dc-on" : ""}${t.id === "system" && state?.update.version ? " dc-new" : ""}`} aria-label={t.label} onClick={() => go(t.id)}>
+            {t.icon}<span>{t.id === "system" && state?.update.version ? "Update" : t.label}</span>
           </DialogButton>
         ))}
       </Focusable>
-      {state ? <View state={state} /> : <Note>Loading…</Note>}
-    </>
+      {state && !state.config.enabled && at.tab !== "system" && <Warning>Deck Command is off. Turn it on in System.</Warning>}
+      {state ? <View key={at.visit} state={state} go={go} /> : <Note>Loading…</Note>}
+    </div>
   );
 }
 
