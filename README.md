@@ -1,0 +1,64 @@
+# Deck Command
+
+A control center for the Steam Deck (LCD and OLED) in Decky Loader, inspired by
+[Armada Control](https://armadaos.dev/using-armada/armada-control/). It is original code for Deck hardware.
+
+It changes nothing until you choose a profile, and turning it off gives every setting back to Steam.
+
+## Install
+
+1. Install [Decky Loader](https://decky.xyz) on the Deck.
+2. Download `deck-command.zip` from the latest GitHub release, or copy it to the Deck (USB stick, SD card or network).
+3. Open the Decky menu, press the gear, and turn on **Developer mode** under General.
+4. Under **Developer**, choose **Install Plugin from ZIP File** and pick the zip.
+
+## Updates
+
+Installed from a GitHub release, Deck Command looks for a new version every day (you can turn that off) and when you
+press **Check for updates** in the System tab. It downloads the zip, checks it against GitHub's SHA-256, and only then
+opens Decky's install prompt. Profiles and fan curves are kept.
+
+To publish a version: raise `version` in `package.json` (`npm version 1.2.0 --no-git-tag-version`) and push to `main`.
+GitHub tests it, builds the zip and creates the release. The repository must be public.
+
+Anyone who can push to the repository can run code on your Deck as root, so protect that account with two-factor login.
+
+## Tabs
+
+| Tab | What it does |
+| --- | --- |
+| Home | Pick a profile, give the running game its own, live readings, brightness and volume |
+| Power | Profiles: power limit (3-15 W), GPU range, CPU cap, boost, SMT, energy preference, governor, fan curve. Automatic switching on charger or low battery |
+| Fan | Draw fan curves by touch or slider, with the live fan speed on the graph |
+| Battery | Health, charge limit, playtime target, and the real power use of each game |
+| Games | Proton version, resolution, launch option switches, shader cache, Proton file reset with backup |
+| System | Power menu, power light, Wi-Fi power saving, SSH, storage clean-up |
+
+Which profile wins: low battery, then the game's own, then charger, then your default.
+
+**Playtime target:** choose "make it last 3 hours" and the power limit follows the measured battery drain.
+
+## Safety
+
+- Limits match Valve's: 3-15 W and 200-1600 MHz. There is no overclocking.
+- Original values are remembered before the first change and put back when you turn the plugin off, update it or remove it.
+- Fan curves have minimum speeds from 75 °C, full speed at 90 °C, and respect the SSD temperature.
+- While a curve runs, a separate watchdog hands the fan back to SteamOS if the plugin crashes or hangs (after about 30 seconds). A reboot always does.
+
+## Good to know
+
+- **Use one tool per setting.** PowerTools, SimpleDeckyTDP, Fantastic and similar plugins write to the same controls.
+- With "Hold my settings" on, Steam's own TDP and GPU sliders are overridden while a profile sets those values.
+- Proton version, resolution and launch options use Steam's undocumented client API, so a Steam update can break them.
+
+## Develop
+
+```
+npm install
+npm run build && npm run package   # out/deck-command.zip
+npm test                           # launch options and backend, on a simulated Deck
+sh tests/guard.sh                  # the fan watchdog script
+python dev/server.py               # preview in a browser at http://localhost:8377
+```
+
+Logs on the Deck: `~/homebrew/logs/deck-command/`. Settings: `~/homebrew/settings/deck-command/settings.json`.

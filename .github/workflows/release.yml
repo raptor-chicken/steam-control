@@ -1,0 +1,50 @@
+# Tests every push. On main, a new version number in package.json becomes a release.
+name: Test and release
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: release-${{ github.ref }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.11" }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: sh tests/guard.sh
+      - run: npm run build
+      - run: python package.py
+      - uses: actions/upload-artifact@v7
+        with: { name: deck-command, path: out/deck-command.zip, if-no-files-found: error }
+
+  release:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: deck-command, path: out }
+      - name: Publish if this version has no release yet
+        run: |
+          version="v$(node -p "require('./package.json').version")"
+          if gh release view "$version" >/dev/null 2>&1; then
+            echo "$version is already released. Raise the version in package.json to publish a new one."
+          else
+            gh release create "$version" out/deck-command.zip --target "$GITHUB_SHA" --title "Deck Command $version" --generate-notes
+          fi

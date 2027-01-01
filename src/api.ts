@@ -1,0 +1,167 @@
+import { callable, toaster } from "@decky/api";
+
+export interface Profile {
+  name: string;
+  tdp: number | null;
+  gpu_min: number | null;
+  gpu_max: number | null;
+  boost: boolean | null;
+  smt: boolean | null;
+  cpu_max: number | null;
+  governor: string | null;
+  epp: string | null;
+  fan: string | null;
+}
+export type Points = [temp: number, rpm: number][];
+export interface Curve { name: string; points: Points }
+export interface Automation {
+  ac_profile: string | null;
+  low_profile: string | null;
+  low_percent: number;
+  hold: boolean;
+  notify: boolean;
+}
+export interface Game { appid: string; name: string }
+export interface Insight { name: string; watts: number; minutes: number; temp: number }
+export type Reason = "default" | "game" | "charger" | "low_battery" | "paused";
+export interface Playtime {
+  hours: number;
+  minutes_left: number;
+  tdp: number | null;
+  status: "starting" | "on_track" | "adjusting" | "out_of_reach" | "charging";
+  draw: number | null;
+  budget: number | null;
+}
+export interface State {
+  config: {
+    enabled: boolean;
+    default_profile: string;
+    profiles: Record<string, Profile>;
+    curves: Record<string, Curve>;
+    automation: Automation;
+    games: Record<string, { name: string; profile: string }>;
+    insights: Record<string, Insight>;
+    updates: { auto: boolean };
+  };
+  caps: {
+    tdp: [number, number] | null;
+    gpu: [number, number] | null;
+    cpu_mhz: [number, number] | null;
+    smt: boolean;
+    boost: boolean;
+    governors: string[];
+    epps: string[];
+    fan: boolean;
+    fan_reason: string;
+    charge_limit: boolean;
+    led: boolean;
+  };
+  floors: Record<string, number>;
+  active: string;
+  reason: Reason;
+  game: Game | null;
+  errors: string[];
+  warning: string;
+  fan: { active: boolean; target: number | null; error: string };
+  playtime: Playtime | null;
+  update: { repo: string | null; current: string; checked: boolean; version: string | null; notes: string | null };
+  charge_limit: number | null;
+  led: number | null;
+}
+export interface Battery {
+  percent: number | null;
+  status: string | null;
+  watts: number;
+  wh_now: number;
+  wh_full: number;
+  wh_design: number;
+  health: number | null;
+  cycles: number | null;
+}
+export interface Telemetry {
+  temps: { gpu: number | null; cpu: number | null; ssd: number | null };
+  fan_rpm: number | null;
+  fan_target: number | null;
+  apu_watts: number | null;
+  cpu_percent: number | null;
+  cpu_mhz: number | null;
+  gpu_percent: number | null;
+  gpu_mhz: number | null;
+  ram_gb: [number, number] | null;
+  vram_gb: [number, number] | null;
+  battery: Battery | null;
+  on_ac: boolean;
+  tdp: number | null;
+  playtime: Playtime | null;
+  active: string;
+  reason: Reason;
+}
+export interface GameStorage { shader: number; prefix: number; backup: number; has_prefix: boolean; has_backup: boolean }
+export interface StorageOverview {
+  disks: { name: string; total: number; free: number }[];
+  leftover_count: number;
+  leftover_bytes: number;
+}
+export interface SystemInfo {
+  model: string;
+  bios: string | null;
+  os: string;
+  kernel: string | null;
+  wifi_powersave: boolean | null;
+  ssh: boolean;
+  version: string;
+}
+
+export interface PreparedUpdate { artifact: string; name: string; version: string; hash: string }
+
+export const api = {
+  getState: callable<[], State>("get_state"),
+  getTelemetry: callable<[], Telemetry>("get_telemetry"),
+  setEnabled: callable<[boolean], State>("set_enabled"),
+  setRunningGame: callable<[string | null, string], State>("set_running_game"),
+  setDefaultProfile: callable<[string], State>("set_default_profile"),
+  setGameProfile: callable<[string, string, string | null], State>("set_game_profile"),
+  saveProfile: callable<[string | null, Profile], State>("save_profile"),
+  deleteProfile: callable<[string], State>("delete_profile"),
+  saveCurve: callable<[string | null, string, Points], State>("save_curve"),
+  deleteCurve: callable<[string], State>("delete_curve"),
+  setAutomation: callable<[Partial<Automation>], State>("set_automation"),
+  resetSettings: callable<[], State>("reset_settings"),
+  setChargeLimit: callable<[number], State>("set_charge_limit"),
+  startPlaytime: callable<[number], State>("start_playtime"),
+  stopPlaytime: callable<[], State>("stop_playtime"),
+  setLed: callable<[number], State>("set_led"),
+  listGames: callable<[], Game[]>("list_games"),
+  gameStorage: callable<[string], GameStorage>("game_storage"),
+  clearShaders: callable<[string], GameStorage>("clear_shaders"),
+  resetPrefix: callable<[string], GameStorage>("reset_prefix"),
+  restorePrefix: callable<[string], GameStorage>("restore_prefix"),
+  deletePrefixBackup: callable<[string], GameStorage>("delete_prefix_backup"),
+  storageOverview: callable<[], StorageOverview>("storage_overview"),
+  cleanLeftovers: callable<[], StorageOverview>("clean_leftovers"),
+  systemInfo: callable<[], SystemInfo>("system_info"),
+  setWifiPowersave: callable<[boolean], SystemInfo>("set_wifi_powersave"),
+  checkUpdate: callable<[], State>("check_update"),
+  prepareUpdate: callable<[], PreparedUpdate>("prepare_update"),
+  setAutoUpdate: callable<[boolean], State>("set_auto_update"),
+  setSsh: callable<[boolean], SystemInfo>("set_ssh"),
+};
+
+/** Download and verify the update, then open Decky's own install prompt. */
+export async function installUpdate() {
+  const update = await api.prepareUpdate();
+  const decky = (window as any).DeckyBackend;
+  if (!decky?.call) throw new Error("This Decky version can't install it. Get the zip from the GitHub releases page");
+  const UPDATE = 2; // Decky's InstallType.UPDATE
+  await decky.call("utilities/install_plugin", update.artifact, update.name, update.version, update.hash, UPDATE);
+}
+
+/** Run a backend call. A failure becomes a toast and returns null. */
+export async function attempt<T>(work: Promise<T>): Promise<T | null> {
+  try {
+    return await work;
+  } catch (e) {
+    toaster.toast({ title: "Deck Command", body: e instanceof Error ? e.message : String(e) });
+    return null;
+  }
+}

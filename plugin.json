@@ -1,0 +1,11 @@
+{
+  "name": "Deck Command",
+  "author": "Deck Command contributors",
+  "flags": ["root"],
+  "api_version": 1,
+  "publish": {
+    "tags": ["root", "power", "fan", "battery"],
+    "description": "A control center for Steam Deck: power profiles, fan curves, battery tools and per-game tweaks.",
+    "image": ""
+  }
+}

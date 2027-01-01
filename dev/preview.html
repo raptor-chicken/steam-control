@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>Deck Command preview</title>
+<style>
+  body { margin: 0; background: #0b0f14; color: #dcdedf; font: 14px "Motiva Sans", "Segoe UI", sans-serif; display: flex; justify-content: center; }
+  #qam { width: 300px; min-height: 100vh; background: #0e141b; }
+  #title { padding: 14px 16px 6px; font-size: 20px; font-weight: 700; color: #fff; }
+  .sec { padding: 0 16px 10px; } .sec > h3 { font-size: 12px; letter-spacing: .4px; text-transform: uppercase; margin: 14px 0 4px; color: #fff; }
+  .field { padding: 9px 0; border-bottom: 1px solid rgba(255,255,255,.08); } .field.none { border: 0; }
+  .line { display: flex; justify-content: space-between; align-items: center; gap: 8px; } .desc { font-size: 12px; color: #8b929a; margin-top: 3px; overflow-wrap: anywhere; }
+  input[type=range] { width: 100%; margin: 8px 0 0; } select { width: 100%; margin-top: 6px; padding: 8px; background: #23262e; color: #fff; border: 0; border-radius: 2px; }
+  button { background: #23262e; color: #fff; border: 0; border-radius: 2px; padding: 9px; width: 100%; font: inherit; cursor: pointer; } button:disabled { opacity: .45; }
+  button:focus-visible, select:focus-visible { outline: 2px solid #fff; }
+  #modal { position: fixed; inset: 0; background: rgba(0,0,0,.7); display: flex; align-items: center; justify-content: center; }
+  #modal:empty { display: none; } .card { background: #23262e; padding: 20px; width: 380px; } .card button { background: #3d4450; margin-top: 10px; }
+  #toasts { position: fixed; left: 12px; bottom: 12px; } .toast { background: #23262e; padding: 10px 14px; margin-top: 6px; border-left: 3px solid #1a9fff; }
+</style>
+<div id="qam"><div id="title"></div><div id="root"></div></div><div id="modal"></div><div id="toasts"></div>
+<script src="/react.js"></script><script src="/react-dom.js"></script>
+<script>
+const h = React.createElement;
+window.SP_REACT = React; window.SP_REACTDOM = ReactDOM;
+const jsx = (type, props, key) => h(type, key === undefined ? props : { ...props, key });
+window.SP_JSX = { jsx, jsxs: (t, { children, ...p }, k) => h(t, k === undefined ? p : { ...p, key: k }, ...children), Fragment: React.Fragment };
+const Row = ({ label, description, bottomSeparator, children, right }) => h("div", { className: "field " + (bottomSeparator ?? "") },
+  h("div", { className: "line" }, h("span", null, label), right), children, description && h("div", { className: "desc" }, description));
+const strip = ({ "flow-children": a, noFocusRing, onOKActionDescription, ...p }) => p;
+const modalRoot = ReactDOM.createRoot(document.getElementById("modal"));
+const close = () => modalRoot.render(null);
+window.DFL = {
+  Router: { MainRunningApp: null }, staticClasses: { Title: "title" },
+  Focusable: (p) => h("div", strip(p)), DialogButton: (p) => h("button", strip(p)),
+  PanelSection: ({ title, children }) => h("div", { className: "sec" }, title && h("h3", null, title), children),
+  PanelSectionRow: ({ children }) => h("div", null, children),
+  Field: (p) => h(Row, { ...p, children: null, right: p.children }),
+  ToggleField: (p) => h(Row, { ...p, right: h("input", { type: "checkbox", "aria-label": String(p.label), checked: p.checked, disabled: p.disabled, onChange: (e) => p.onChange(e.target.checked) }) }),
+  SliderField: (p) => h(Row, { ...p, right: p.showValue && h("span", null, p.value + (p.valueSuffix ?? "")) },
+    h("input", { type: "range", "aria-label": String(p.label ?? "value"), value: p.value, min: p.min, max: p.max, step: p.step, disabled: p.disabled, onChange: (e) => p.onChange(Number(e.target.value)) })),
+  DropdownItem: (p) => h(Row, p, h("select", { "aria-label": String(p.label), disabled: p.disabled, value: p.rgOptions.findIndex((o) => o.data === p.selectedOption),
+    onChange: (e) => p.onChange(p.rgOptions[e.target.value]) }, h("option", { value: -1, hidden: true }, p.strDefaultLabel), p.rgOptions.map((o, i) => h("option", { key: i, value: i }, o.label)))),
+  TextField: (p) => h("input", { type: "text", "aria-label": p.label, value: p.value, onChange: p.onChange }),
+  ModalRoot: ({ children }) => h("div", { className: "card" }, children),
+  ConfirmModal: (p) => h("div", { className: "card" }, h("h2", null, p.strTitle), h("p", null, p.strDescription),
+    h("button", { onClick: () => { p.closeModal(); p.onOK(); } }, p.strOKButtonText), h("button", { onClick: p.closeModal }, "Cancel")),
+  showModal: (el) => modalRoot.render(React.cloneElement(el, { closeModal: close })),
+};
+const call = async (name, ...args) => {
+  const r = await (await fetch("/" + name, { method: "POST", body: JSON.stringify(args) })).json();
+  if (!r.ok) throw new Error(r.error);
+  return r.result;
+};
+window.call = call;
+window.DeckyBackend = { call: async (...a) => void steamLog.push(a) };
+const on = {};
+const toast = ({ title, body }) => { const d = document.createElement("div"); d.className = "toast"; d.textContent = title + ": " + body; document.getElementById("toasts").append(d); setTimeout(() => d.remove(), 6000); };
+window.__DECKY_SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED_deckyLoaderAPIInit = { connect: (v) => ({ _version: v, call, callable: (n) => (...a) => call(n, ...a),
+  addEventListener: (n, f) => (on[n] = f), removeEventListener: (n) => delete on[n], toaster: { toast }, useQuickAccessVisible: () => true }) };
+setInterval(async () => { for (const [n, ...a] of await (await fetch("/events")).json()) on[n]?.(...a); }, 1000);
+// A pretend Steam client. steamLog records what the plugin asked it to do.
+window.steamLog = []; const note = (n) => (...a) => { steamLog.push([n, ...a]); };
+let life = () => {}; const apps = {};
+window.runGame = (appid, name) => { DFL.Router.MainRunningApp = appid ? { appid, display_name: name } : null; life(); };
+window.SteamClient = {
+  GameSessions: { RegisterForAppLifetimeNotifications: (f) => ((life = f), { unregister() {} }) },
+  Apps: {
+    RegisterForAppDetails: (id, f) => (f({ strLaunchOptions: apps[id] ?? "", strShortcutLaunchOptions: apps[id] ?? "", strCompatToolName: "" }), { unregister() {} }),
+    SetAppLaunchOptions: (id, t) => { apps[id] = t; note("SetAppLaunchOptions")(id, t); }, SetShortcutLaunchOptions: (id, t) => { apps[id] = t; note("SetShortcutLaunchOptions")(id, t); },
+    GetAvailableCompatTools: async () => [{ strToolName: "proton_9", strDisplayName: "Proton 9.0-4" }, { strToolName: "proton_experimental", strDisplayName: "Proton Experimental" }],
+    SpecifyCompatTool: note("SpecifyCompatTool"), GetResolutionOverrideForApp: async () => "Default", SetAppResolutionOverride: note("SetAppResolutionOverride"),
+  },
+  System: {
+    Display: { RegisterForBrightnessChanges: (f) => (f({ flBrightness: 0.6 }), { unregister() {} }), SetBrightness: note("SetBrightness") },
+    Audio: { GetDevices: async () => ({ activeOutputDeviceId: 7, vecDevices: [{ id: 7, flOutputVolume: 0.4 }] }), RegisterForDeviceVolumeChanged: () => ({ unregister() {} }), SetDeviceVolume: note("SetDeviceVolume") },
+    SuspendPC: note("SuspendPC"), RestartPC: note("RestartPC"), ShutdownPC: note("ShutdownPC"), SwitchToDesktop: note("SwitchToDesktop"),
+  },
+  User: { StartRestart: note("StartRestart") },
+};
+import("/index.js").then((m) => {
+  const p = m.default();
+  document.getElementById("title").append("Deck Command");
+  ReactDOM.createRoot(document.getElementById("root")).render(p.content);
+});
+</script></html>
