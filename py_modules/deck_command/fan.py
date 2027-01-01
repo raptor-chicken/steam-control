@@ -167,7 +167,10 @@ class Fan:
         """After a crash the watchdog may still be counting down; take the clean path now."""
         code, _ = await self.run("systemctl", "is-active", "--quiet", f"{GUARD}.service")
         if code == 0:
-            self.hw.set_fan_target(0)
+            try:
+                self.hw.set_fan_target(0)
+            except OSError:
+                pass  # the service below sets the speed itself
             await self.run("systemctl", "start", SERVICE)
             await self.run("systemctl", "stop", f"{GUARD}.service")
 

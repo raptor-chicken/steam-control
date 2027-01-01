@@ -20,9 +20,9 @@ def names(suite):
 
 if __name__ == "__main__":
     found = list(names(unittest.defaultTestLoader.discover(str(HERE))))
-    slow = [n for n in found if ".Playtime." in n]
+    slow = [n for n in found if ".Playtime." in n or ".Soak." in n]
     rest = [n for n in found if n not in slow]
-    jobs = [[n] for n in slow] + [rest[i::2] for i in range(2)]
+    jobs = [slow[i::4] for i in range(4)] + [rest[i::2] for i in range(2)]
 
     def job(tests):
         return subprocess.run([sys.executable, "-B", "-m", "unittest", *tests], cwd=HERE, capture_output=True, text=True)
@@ -31,6 +31,6 @@ if __name__ == "__main__":
         results = list(pool.map(job, jobs))
     failed = [r for r in results if r.returncode]
     for r in failed:
-        print(r.stderr)
+        print(r.stderr[-6000:])
     print(f"{len(found)} tests, {'FAILED' if failed else 'all passed'}")
     sys.exit(bool(failed))

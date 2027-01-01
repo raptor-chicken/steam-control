@@ -3,8 +3,9 @@ import { DialogButton, Focusable, staticClasses } from "@decky/ui";
 import { type FC, type ReactNode, useEffect, useState } from "react";
 import { FaBatteryThreeQuarters, FaBolt, FaCog, FaFan, FaGamepad, FaHome, FaSlidersH } from "react-icons/fa";
 import { api, type Reason, type State } from "./api";
-import { watchRunningGame } from "./steam";
-import { setState, update, useAppState } from "./store";
+import { LevelKeeper } from "./levels";
+import { setBrightness, setVolume, watchBrightness, watchRunningGame, watchVolume } from "./steam";
+import { setState, update, useAppState, watchState } from "./store";
 import { Battery } from "./tabs/Battery";
 import { Fan } from "./tabs/Fan";
 import { Games } from "./tabs/Games";
@@ -55,6 +56,17 @@ function Content() {
 }
 
 export default definePlugin(() => {
+  const keeper = new LevelKeeper({
+    setBrightness, setVolume, now: () => Date.now(),
+    save: (game, levels) => void api.setGameLevels(game.appid, game.name, levels).then(setState)
+      .catch((e) => console.error("[Deck Command] saving levels", e)),
+    later: (fn, ms) => { const timer = setTimeout(fn, ms); return () => clearTimeout(timer); },
+  });
+  const stopLevels = [
+    watchState(({ game, config }) => keeper.sync(game, game && config.enabled ? config.levels[game.appid] : undefined)),
+    watchBrightness((value) => keeper.onBrightness(value)),
+    watchVolume((output) => keeper.onOutput(output)),
+  ];
   const stopWatching = watchRunningGame((game) => {
     api.setRunningGame(game?.appid ?? null, game?.name ?? "").then(setState)
       .catch((e) => console.error("[Deck Command] game change", e));
@@ -76,6 +88,8 @@ export default definePlugin(() => {
     icon: <FaSlidersH />,
     onDismount() {
       stopWatching();
+      stopLevels.forEach((stop) => stop());
+      keeper.leave();
       removeEventListener("profile_switched", listener);
       removeEventListener("update_available", updateListener);
     },

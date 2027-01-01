@@ -12,6 +12,7 @@ from deck_command.fan import FLOORS, Fan
 from deck_command.games import Games
 from deck_command.hw import Hw
 from deck_command.proc import run
+from deck_command.repair import Repair
 from deck_command.updates import Updates
 
 RUN_DIR = "/run/deck-command"
@@ -28,6 +29,7 @@ class Plugin:
         self.fan = Fan(self.hw, run, RUN_DIR)
         self.engine = Engine(self.hw, self.config, self.fan, RUN_DIR, decky.logger, self._notify)
         self.engine.on_resume = self._restore_extras
+        self.repair = Repair(run, decky.DECKY_USER, os.stat(decky.DECKY_USER_HOME).st_uid)
         self.updates = Updates(decky.DECKY_PLUGIN_DIR, decky.DECKY_PLUGIN_RUNTIME_DIR, run)
         self.updates.clean()
         await self.fan.recover()
@@ -41,8 +43,10 @@ class Plugin:
             task.cancel()
         await asyncio.gather(*getattr(self, "_tasks", []), return_exceptions=True)
         if hasattr(self, "engine"):
-            self.engine.store_insight()
-            await self.engine.release()
+            try:
+                self.engine.store_insight()
+            finally:
+                await self.engine.release()
         decky.logger.info("Deck Command unloaded, hardware restored")
 
     async def _notify(self, profile, reason):
@@ -80,7 +84,7 @@ class Plugin:
 
     async def get_telemetry(self):
         return {**self.hw.telemetry(), "fan_target": self.fan.target, "playtime": self.engine.playtime_view(),
-                "active": self.engine.active, "reason": self.engine.reason}
+                "active": self.engine.active, "reason": self.engine.reason, "auto": self.engine.auto_active()}
 
     async def _changed(self):
         await self.engine.refresh(force=True)
@@ -105,6 +109,10 @@ class Plugin:
     async def set_game_profile(self, appid, name, pid):
         self.config.set_game(appid, name, pid)
         return await self._changed()
+
+    async def set_game_levels(self, appid, name, levels):
+        self.config.set_levels(appid, name, levels)
+        return await self.get_state()
 
     async def save_profile(self, pid, data):
         self.config.save_profile(pid, data)
@@ -257,6 +265,13 @@ class Plugin:
         self.config.data["wifi_powersave"] = bool(on)
         self.config.save()
         return await self.system_info()
+
+    async def fix(self, what):
+        decky.logger.info("restarting %s", what)
+        message = await self.repair.fix(what)
+        if what == "wifi" and self.config.data["wifi_powersave"] is not None:
+            await self._write_wifi(self.config.data["wifi_powersave"])
+        return message
 
     async def set_ssh(self, on):
         code, out = await run("systemctl", "enable" if on else "disable", "--now", "sshd.service")

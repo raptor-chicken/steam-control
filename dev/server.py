@@ -36,7 +36,7 @@ async def emit(name, *args):
     events.append([name, *args])
 
 sys.modules["decky"] = types.SimpleNamespace(
-    DECKY_PLUGIN_SETTINGS_DIR=str(tmp / "settings"), DECKY_USER_HOME=str(tmp / "home"),
+    DECKY_PLUGIN_SETTINGS_DIR=str(tmp / "settings"), DECKY_USER_HOME=str(tmp / "home"), DECKY_USER="deck",
     DECKY_PLUGIN_VERSION=version, DECKY_PLUGIN_DIR=str(tmp / "plugin"), DECKY_PLUGIN_RUNTIME_DIR=str(tmp / "data"),
     logger=logging.getLogger("deck-command"), emit=emit)
 
@@ -46,7 +46,10 @@ import deck_command.engine as engine  # noqa: E402
 
 deck, systemd = FakeDeck(tmp / "root", sys.argv[1] if len(sys.argv) > 1 else "Galileo"), FakeSystemd()
 deck.put("proc/sys/kernel/osrelease", "6.11.11-valve")
+deck.put("sys/class/drm/card0-eDP-1/status", "connected")
+deck.put("sys/class/drm/card0-DP-1/status", "disconnected")
 wifi = {"on": True}
+commands = []  # everything the plugin ran, for the tests
 
 
 def release_zip():
@@ -62,6 +65,11 @@ release = release_zip()
 
 
 async def fake_run(*args, **_):
+    commands.append(" ".join(args))
+    if args[0] == "nmcli":
+        return 0, "connected" if "STATE" in args else "enabled"
+    if args[0] == "runuser" or args[-1].startswith("nmcli") or args[-1] == "bluetooth.service":
+        return 0, ""
     if args[0] == "curl":  # a pretend GitHub with version 9.0.0
         if "-o" in args:
             Path(args[args.index("-o") + 1]).write_bytes(release)
@@ -100,7 +108,8 @@ def simulate():
         values = {f"{AMD}/temp1_input": int(heat * 1000), f"{ACPI}/temp1_input": int(heat * 1000 - 1500),
                   f"{AMD}/power1_average": int(watts * 1e6), f"{EC}/fan1_input": target if target > 10 else int(heat * 55),
                   f"{BAT}/current_now": int((watts + 5) / 7.7 * 1e6),
-                  f"{AMD}/device/gpu_busy_percent": int(70 + 20 * math.sin(t / 5)),
+                  # A game that needs about 9 W: less power keeps the GPU busier.
+                  f"{AMD}/device/gpu_busy_percent": int(min(100, 62 * (15 / (deck.get_tdp() or 15)) ** 0.55 + 5 * math.sin(t / 5))),
                   "proc/stat": f"cpu {int(t * 35)} 0 0 {int(t * 65)} 0 0 0 0"}
         for rel, value in values.items():
             try:
@@ -115,7 +124,7 @@ threading.Thread(target=loop.run_forever, daemon=True).start()
 threading.Thread(target=simulate, daemon=True).start()
 plugin = main.Plugin()
 asyncio.run_coroutine_threadsafe(plugin._main(), loop).result(10)
-FILES = {"/": "dev/preview.html", "/index.js": "dist/index.js", "/e2e.js": "dev/e2e.js",
+FILES = {"/": "dev/preview.html", "/index.js": "dist/index.js", "/e2e.js": "dev/e2e.js", "/monkey.js": "dev/monkey.js",
          "/react.js": "node_modules/react/umd/react.development.js",
          "/react-dom.js": "node_modules/react-dom/umd/react-dom.development.js"}
 
@@ -144,6 +153,8 @@ class Handler(BaseHTTPRequestHandler):
         if name == "sim":  # let a test change the pretend hardware
             deck.put(*args)
             out = {"ok": True, "result": None}
+        elif name == "commands":
+            out = {"ok": True, "result": commands}
         else:
             try:
                 assert not name.startswith("_")

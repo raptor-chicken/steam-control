@@ -20,6 +20,7 @@ class Hw:
         self.root = Path(root)
         self._hwmon = {}
         self._cpu_last = None
+        self._core_last = {}
         self.led_dir = "sys/class/leds/status:white"
 
     # ---- raw access -------------------------------------------------------
@@ -39,6 +40,8 @@ class Hw:
             return None
 
     def write(self, rel, value):
+        if rel is None:
+            raise OSError("control not found")
         # No O_CREAT: a missing sysfs attribute must fail, not become a file.
         fd = os.open(self.path(rel), os.O_WRONLY | os.O_TRUNC)
         try:
@@ -100,7 +103,13 @@ class Hw:
 
     def get_tdp_raw(self):
         base = self.hwmon("amdgpu")
-        return [self.read_int(f"{base}/power{i}_cap") for i in (1, 2)] if base else [None, None]
+        if not base:
+            return None
+        caps = [self.read_int(f"{base}/power{i}_cap") for i in (1, 2)]
+        # Half a reading must never be remembered as the original, or restoring would leave the other half low.
+        if any(v is None and self.exists(f"{base}/power{i}_cap") for i, v in enumerate(caps, 1)):
+            raise OSError("the power limit is unreadable")
+        return None if caps == [None, None] else caps
 
     def set_tdp(self, watts):
         watts = max(TDP_MIN, min(TDP_MAX, int(watts)))
@@ -291,6 +300,16 @@ class Hw:
             out[key] = celsius(f"{base}/temp1_input") if base else None
         return out
 
+    # ---- docking ----------------------------------------------------------
+    def _outputs(self):
+        """External display connectors, such as card0-DP-1. The Deck's own panel is eDP."""
+        base = self.path("sys/class/drm")
+        names = [d.name for d in base.glob("card*-*")] if base.is_dir() else []
+        return [n for n in sorted(names) if n.split("-")[1] in ("DP", "HDMI", "DVI", "VGA")]
+
+    def docked(self):
+        return any(self.read(f"sys/class/drm/{n}/status") == "connected" for n in self._outputs())
+
     # ---- power LED --------------------------------------------------------
     def get_led(self):
         value, top = self.read_int(f"{self.led_dir}/brightness"), self.read_int(f"{self.led_dir}/max_brightness")
@@ -314,6 +333,26 @@ class Hw:
             return None
         return round(100 * (1 - (idle - last[0]) / (total - last[1])))
 
+    def gpu_percent(self):
+        rel = self._gpu("gpu_busy_percent")
+        return self.read_int(rel) if rel else None
+
+    def load(self):
+        """How close the game is to being held back: the GPU or the busiest CPU thread, in percent."""
+        gpu, busiest, seen = self.gpu_percent(), 0, {}
+        if gpu is None:
+            return None
+        for line in (self.read("proc/stat") or "").split("\n"):
+            name, *ticks = line.split() or [""]
+            if re.fullmatch(r"cpu\d+", name) and len(ticks) >= 5:
+                ticks = [int(v) for v in ticks[:8]]
+                idle, total = seen[name] = ticks[3] + ticks[4], sum(ticks)
+                last = self._core_last.get(name)
+                if last and total > last[1]:
+                    busiest = max(busiest, 100 * (1 - (idle - last[0]) / (total - last[1])))
+        self._core_last = seen
+        return max(0, min(100, max(gpu, busiest)))
+
     def telemetry(self):
         amd = self.hwmon("amdgpu")
         mem = dict(re.findall(r"^(\w+):\s+(\d+)", self.read("proc/meminfo") or "", re.M))
@@ -328,7 +367,7 @@ class Hw:
             "apu_watts": round(power / 1e6, 1) if power is not None else None,
             "cpu_percent": self._cpu_percent(),
             "cpu_mhz": max(cores) // 1000 if cores else None,
-            "gpu_percent": self.read_int(self._gpu("gpu_busy_percent")) if amd else None,
+            "gpu_percent": self.gpu_percent(),
             "gpu_mhz": round(clock / 1e6) if clock is not None else None,
             "ram_gb": [round((total - available) / 1048576, 1), round(total / 1048576, 1)] if total else None,
             "vram_gb": [round(vram_used / 2**30, 1), round(vram_total / 2**30, 1)] if vram_used is not None and vram_total else None,
@@ -343,6 +382,8 @@ class Hw:
         return {
             "tdp": [TDP_MIN, TDP_MAX] if self.get_tdp() is not None else None,
             "gpu": [GPU_MIN, GPU_MAX] if gpu and self.exists(gpu) else None,
+            "auto": self.get_tdp() is not None and self.gpu_percent() is not None,
+            "dock": bool(self._outputs()),
             "cpu_mhz": self.get_cpu_limits(),
             "smt": self.get_smt() is not None,
             "boost": self.get_boost() is not None,

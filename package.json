@@ -1,6 +1,6 @@
 {
   "name": "deck-command",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "A control center for Steam Deck: power profiles, fan curves, battery tools and per-game tweaks.",
   "type": "module",
   "license": "BSD-3-Clause",
@@ -8,7 +8,7 @@
     "build": "rollup -c",
     "watch": "rollup -c -w",
     "typecheck": "tsc --noEmit",
-    "test": "node --test tests/launchOptions.test.ts && python tests/run.py",
+    "test": "node --test tests/launchOptions.test.ts tests/levels.test.ts && python tests/run.py",
     "package": "python package.py"
   },
   "keywords": [

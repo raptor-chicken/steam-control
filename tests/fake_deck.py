@@ -65,6 +65,8 @@ class FakeDeck(Hw):
                  "0:       1400Mhz\n1:       3500Mhz\nOD_RANGE:\nSCLK:     200Mhz       1600Mhz")
 
     def write(self, rel, value):
+        if rel is None:
+            return super().write(rel, value)
         self.log.append((rel.split("/")[-1], str(value).strip()))
         if not rel.endswith("pp_od_clk_voltage"):
             return super().write(rel, value)

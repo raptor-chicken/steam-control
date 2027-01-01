@@ -2,7 +2,8 @@ import { SliderField } from "@decky/ui";
 import { useEffect, useState } from "react";
 import { api, attempt, installUpdate, type State, type StorageOverview, type SystemInfo } from "../api";
 import type { TabProps } from "../index";
-import { power, setBrightness, setVolume, type Volume, watchBrightness, watchVolume } from "../steam";
+import type { Output } from "../levels";
+import { power, setBrightness, setVolume, watchBrightness, watchVolume } from "../steam";
 import { setState, update, useDebounced } from "../store";
 import { Buttons, bytes, Cell, confirm, Detail, Grid, Note, Stats, Switch } from "../ui";
 
@@ -20,12 +21,39 @@ function Updates({ state, back }: { state: State; back: () => void }) {
   return (
     <Detail title="Updates" onBack={back}>
       <Note>{u.version ? `Version ${u.version} is ready. You have ${u.current}.` : `You have version ${u.current}.${u.checked ? " It's the newest." : ""}`}</Note>
-      <Buttons cols={1} items={[
-        ...(u.version ? [{ label: busy === "install" ? "Downloading…" : "Update", disabled: !!busy, onClick: () => void act("install", installUpdate) }] : []),
-        { label: busy === "check" ? "Checking…" : "Check for updates", disabled: !!busy, onClick: () => void act("check", () => api.checkUpdate().then(setState)) },
+      <Buttons cols={1} busy={!!busy} items={[
+        ...(u.version ? [{ label: busy === "install" ? "Downloading…" : "Update", onClick: () => void act("install", installUpdate) }] : []),
+        { label: busy === "check" ? "Checking…" : "Check for updates", onClick: () => void act("check", () => api.checkUpdate().then(setState)) },
       ]} />
       <Switch label="Check every day" hint="You confirm before anything installs" on={config.updates.auto} onChange={(on) => update(api.setAutoUpdate(on))} />
       {u.version && u.notes && <Note><span style={{ whiteSpace: "pre-wrap" }}>{u.notes}</span></Note>}
+    </Detail>
+  );
+}
+
+const FIXES = [
+  { what: "sound", label: "Restart sound", body: "Sound cuts out for a moment. Use this when it is missing or crackling." },
+  { what: "wifi", label: "Restart Wi-Fi", body: "Downloads and online games lose their connection for a few seconds." },
+  { what: "bluetooth", label: "Restart Bluetooth", body: "Bluetooth controllers and headphones disconnect for a moment." },
+] as const;
+
+function Fixes({ back }: { back: () => void }) {
+  const [busy, setBusy] = useState("");
+  const [result, setResult] = useState("");
+  const run = async (what: (typeof FIXES)[number]["what"]) => {
+    setBusy(what);
+    setResult("");
+    const message = await attempt(api.fix(what));
+    setResult(message ? `${message}.` : "That didn't work. Restarting the Deck usually does.");
+    setBusy("");
+  };
+  return (
+    <Detail title="Fix problems" onBack={back}>
+      <Note>Restarts one part of the Deck, for when it stops working after sleep. Your game keeps running.</Note>
+      <Buttons cols={1} busy={!!busy} items={FIXES.map(({ what, label, body }) => ({
+        label: busy === what ? "Restarting…" : label, onClick: () => confirm(`${label}?`, body, "Restart", () => void run(what)),
+      }))} />
+      {result && <Note>{result}</Note>}
     </Detail>
   );
 }
@@ -38,7 +66,7 @@ export function System({ state }: TabProps) {
   const [storage, setStorage] = useState<StorageOverview | null>(null);
   const [cleaning, setCleaning] = useState(false);
   const [brightness, showBrightness] = useState<number | null>(null);
-  const [volume, showVolume] = useState<Volume | null>(null);
+  const [volume, showVolume] = useState<Output | null>(null);
   const [led, setLed] = useDebounced(state.led ?? 100, (v) => update(api.setLed(v)));
   const refresh = (work: Promise<SystemInfo>) => attempt(work).then((next) => next && setInfo(next));
   useEffect(() => {
@@ -56,6 +84,7 @@ export function System({ state }: TabProps) {
   };
 
   if (view === "updates") return <Updates state={state} back={back} />;
+  if (view === "fix") return <Fixes back={back} />;
   if (view === "screen") {
     return (
       <Detail title="Screen, sound and light" onBack={back}>
@@ -96,7 +125,7 @@ export function System({ state }: TabProps) {
         <Note>{storage.leftover_count
           ? `${storage.leftover_count} uninstalled ${storage.leftover_count === 1 ? "game" : "games"} left shader files behind (${bytes(storage.leftover_bytes)}).`
           : "Uninstalled games left no shader files behind."}</Note>
-        {storage.leftover_count > 0 && <Buttons items={[{ label: cleaning ? "Cleaning…" : "Clean up", disabled: cleaning, onClick: clean }]} />}
+        {storage.leftover_count > 0 && <Buttons busy={cleaning} items={[{ label: cleaning ? "Cleaning…" : "Clean up", onClick: clean }]} />}
       </Detail>
     );
   }
@@ -117,6 +146,7 @@ export function System({ state }: TabProps) {
     <Grid>
       <Cell label="Screen and sound" value={brightness === null ? "Open" : `Brightness ${Math.round(brightness * 100)}%`} onClick={() => open("screen")} />
       <Cell label="Power menu" value="Sleep, restart…" onClick={() => open("power")} />
+      <Cell label="Fix problems" value="Sound, Wi-Fi…" onClick={() => open("fix")} />
       <Cell label="Network" value={info?.wifi_powersave == null ? "Open" : `Wi-Fi saving ${info.wifi_powersave ? "on" : "off"}`} onClick={() => open("network")} />
       <Cell label="Storage" value={free ? `${bytes(free.free)} free` : "Measuring…"} disabled={!storage} onClick={() => open("storage")} />
       <Cell label="Updates" value={state.update.version ? `${state.update.version} is ready` : `Version ${state.update.current}`} onClick={() => open("updates")} />

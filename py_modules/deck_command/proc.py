@@ -8,6 +8,7 @@ async def run(*args, timeout=15):
     # Decky is a PyInstaller bundle: its LD_LIBRARY_PATH breaks system binaries.
     env = {k: v for k, v in os.environ.items() if k not in ("LD_LIBRARY_PATH", "LD_PRELOAD", "PYTHONPATH", "PYTHONHOME")}
     env["PATH"] = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    env["LC_ALL"] = "C.UTF-8"  # we read some of the output, so it must not be translated
     try:
         p = await asyncio.create_subprocess_exec(
             *args, env=env, stdin=asyncio.subprocess.DEVNULL,

@@ -2,14 +2,25 @@ import { SliderField } from "@decky/ui";
 import { useState } from "react";
 import { api, type Automation, type Profile, type State } from "../api";
 import type { TabProps } from "../index";
-import { update, useDebounced } from "../store";
-import { askName, Buttons, Cell, type Choice, choiceLabel, Choices, confirm, Detail, Grid, LEAVE, Note, Pick, Switch, triState } from "../ui";
+import { update, useDebounced, useTelemetry } from "../store";
+import { askName, Buttons, Cell, type Choice, choiceLabel, Choices, confirm, Detail, Grid, Label, LEAVE, Note, Pick, Switch, triState } from "../ui";
 
 const EPP: Record<string, string> = {
   performance: "Performance", balance_performance: "Favour speed", balance_power: "Favour battery", power: "Save battery",
 };
 const nice = (id: string) => EPP[id] ?? id.charAt(0).toUpperCase() + id.slice(1).replace(/_/g, " ");
 const OWN: Choice[] = [{ data: false, label: LEAVE }, { data: true, label: "Set my own" }];
+
+const MODE_HELP: Record<string, string> = {
+  steam: "The limit in Steam's Performance menu applies.",
+  fixed: "Lower runs cooler and longer. 2D games are often fine at 5 W, demanding ones need 12 W or more.",
+  auto: "Gives each game only the power it needs. Set a frame limit in Steam too: without one, a game takes all it can get.",
+};
+
+function AutoNow() {
+  const t = useTelemetry();
+  return <Label title="Right now">{t?.auto ? `${t.tdp} W` : "Starts with a game"}</Label>;
+}
 
 function Editor({ id, state, view, open, top }: {
   id: string; state: State; view: string | null; open: (view: string | null) => void; top: React.ReactNode;
@@ -30,11 +41,17 @@ function Editor({ id, state, view, open, top }: {
   if (list) return <Pick title={list.title} hint={list.hint} options={list.options} value={p[list.key]} onPick={(v) => set({ [list.key]: v })} onBack={back} />;
 
   if (view === "tdp" && caps.tdp) {
+    const mode = p.auto ? "auto" : p.tdp === null ? "steam" : "fixed";
+    const modes = [{ data: "steam", label: "Steam" }, { data: "fixed", label: "Fixed" }, ...(caps.auto || p.auto ? [{ data: "auto", label: "Auto" }] : [])];
+    const pickMode = (next: string) => set({
+      auto: next === "auto", tdp: next === "steam" ? null : next === "fixed" ? p.tdp ?? 10 : mode === "steam" ? caps.tdp![1] : p.tdp,
+    });
     return (
       <Detail title="Power limit" onBack={back}>
-        <Choices cols={2} options={OWN} value={p.tdp !== null} onPick={(on) => set({ tdp: on ? p.tdp ?? 10 : null })} />
-        {p.tdp !== null && <SliderField label="Limit" value={p.tdp} min={caps.tdp[0]} max={caps.tdp[1]} step={1} showValue valueSuffix=" W" bottomSeparator="none" onChange={(tdp) => set({ tdp })} />}
-        <Note>Lower runs cooler and longer. 2D games are often fine at 5 W, demanding ones need 12 W or more.</Note>
+        <Choices cols={3} options={modes} value={mode} onPick={pickMode} />
+        {p.tdp !== null && <SliderField label={p.auto ? "At most" : "Limit"} value={p.tdp} min={caps.tdp[0]} max={caps.tdp[1]} step={1} showValue valueSuffix=" W" bottomSeparator="none" onChange={(tdp) => set({ tdp })} />}
+        {mode === "auto" && state.active === id && <AutoNow />}
+        <Note>{MODE_HELP[mode]}</Note>
       </Detail>
     );
   }
@@ -65,7 +82,7 @@ function Editor({ id, state, view, open, top }: {
     <>
       {top}
       <Grid>
-        {caps.tdp && <Cell label="Power limit" value={num(p.tdp, "W")} onClick={() => open("tdp")} />}
+        {caps.tdp && <Cell label="Power limit" value={p.auto ? `Auto, up to ${p.tdp} W` : num(p.tdp, "W")} onClick={() => open("tdp")} />}
         {caps.gpu && <Cell label="GPU clock" value={p.gpu_max === null ? LEAVE : `${p.gpu_min}–${p.gpu_max}`} onClick={() => open("gpu")} />}
         {caps.cpu_mhz && <Cell label="CPU speed cap" value={num(p.cpu_max, "MHz")} onClick={() => open("cpu")} />}
         {caps.boost && pick("boost")}
@@ -79,23 +96,33 @@ function Editor({ id, state, view, open, top }: {
 }
 const num = (value: number | null, unit: string) => (value === null ? LEAVE : `${value} ${unit}`);
 
+const TITLES = { ac_profile: "When plugged in", dock_profile: "On a TV or monitor", low_profile: "When the battery is low" };
+const HINTS = {
+  ac_profile: "A game's own profile and the TV or monitor profile go first.",
+  dock_profile: "A game's own profile still goes first.",
+  low_profile: "Goes before every other profile, until you plug in.",
+};
+
 function Automatic({ state, back }: { state: State; back: () => void }) {
   const auto = state.config.automation;
-  const [view, open] = useState<"ac_profile" | "low_profile" | null>(null);
+  const [view, open] = useState<"ac_profile" | "dock_profile" | "low_profile" | "percent" | null>(null);
   const set = (changes: Partial<Automation>) => update(api.setAutomation(changes));
-  const [percent, setPercent] = useDebounced(auto.low_percent, (low_percent) => set({ low_percent }));
   const options = [{ data: null, label: "Don't switch" }, ...Object.entries(state.config.profiles).map(([data, p]) => ({ data, label: p.name }))];
+  if (view === "percent") {
+    return <Pick title="Battery is low at" cols={2} options={[10, 15, 20, 25, 30, 35, 40, 50].map((p) => ({ data: p, label: `${p}%` }))} value={auto.low_percent}
+      onPick={(low_percent) => set({ low_percent })} onBack={() => open(null)} />;
+  }
   if (view) {
-    return <Pick title={view === "ac_profile" ? "When plugged in" : "When the battery is low"} cols={2} options={options} value={auto[view]}
-      hint={view === "ac_profile" ? "A game's own profile still goes first." : undefined} onPick={(v) => set({ [view]: v })} onBack={() => open(null)} />;
+    return <Pick title={TITLES[view]} cols={2} options={options} value={auto[view]} hint={HINTS[view]} onPick={(v) => set({ [view]: v })} onBack={() => open(null)} />;
   }
   return (
     <Detail title="Automatic switching" onBack={back}>
       <Grid>
         <Cell label="When plugged in" value={choiceLabel(options, auto.ac_profile)} onClick={() => open("ac_profile")} />
+        {state.caps.dock && <Cell label="On a TV or monitor" value={choiceLabel(options, auto.dock_profile)} onClick={() => open("dock_profile")} />}
         <Cell label="When battery is low" value={choiceLabel(options, auto.low_profile)} onClick={() => open("low_profile")} />
+        {auto.low_profile && <Cell label="Battery is low at" value={`${auto.low_percent}%`} onClick={() => open("percent")} />}
       </Grid>
-      {auto.low_profile && <SliderField label="Low means" value={percent} min={5} max={50} step={5} showValue valueSuffix="%" bottomSeparator="none" onChange={setPercent} />}
       <Switch label="Hold my settings" hint="Undo changes Steam makes to them" on={auto.hold} onChange={(hold) => set({ hold })} />
       <Switch label="Tell me when it switches" on={auto.notify} onChange={(notify) => set({ notify })} />
     </Detail>
@@ -135,7 +162,7 @@ export function Power({ state }: TabProps) {
   const top = (
     <Grid>
       <Cell label={id === state.active ? "Editing, in use now" : "Editing"} value={profile.name} onClick={() => open("profile")} />
-      <Cell label="Automatic switching" value={config.automation.ac_profile || config.automation.low_profile ? "On" : "Off"} onClick={() => open("auto")} />
+      <Cell label="Automatic switching" value={config.automation.ac_profile || config.automation.dock_profile || config.automation.low_profile ? "On" : "Off"} onClick={() => open("auto")} />
     </Grid>
   );
   if (id === "steam") {

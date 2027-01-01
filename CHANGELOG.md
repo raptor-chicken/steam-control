@@ -1,5 +1,15 @@
 # What's new
 
+## 1.3.0
+
+- Auto power: gives each game only the power it needs. Try the new profile on Home.
+- A profile for when a TV or monitor is connected.
+- Games can remember their own brightness and volume.
+- Fix problems: restart sound, Wi-Fi or Bluetooth without a reboot.
+- Settings that fail to apply are tried again by themselves.
+- Turning the plugin off now tries harder to restore everything.
+- B no longer risks closing the plugin after a button finishes its job.
+
 ## 1.2.0
 
 - New layout: every tab fits on one screen. Press a tile to open a setting and B to go back.

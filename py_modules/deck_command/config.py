@@ -11,10 +11,11 @@ STEAM = "steam"  # the built-in "leave everything to Steam" profile
 
 # A profile field set to None is left to Steam.
 FIELDS = ("tdp", "gpu_min", "gpu_max", "boost", "smt", "cpu_max", "governor", "epp", "fan")
+LEVEL_DEVICES = 8  # sound outputs remembered per game
 
 
 def _profile(name, **values):
-    return {"name": name, **{f: values.get(f) for f in FIELDS}}
+    return {"name": name, **{f: values.get(f) for f in FIELDS}, "auto": values.get("auto", False)}
 
 
 def _curve(name, *rpms):
@@ -22,7 +23,7 @@ def _curve(name, *rpms):
 
 
 DEFAULTS = {
-    "version": 1,
+    "version": 2,
     "enabled": True,
     "default_profile": STEAM,
     # Built-in profiles leave the fan to SteamOS; a custom curve is always the user's choice.
@@ -34,6 +35,7 @@ DEFAULTS = {
                                 epp="balance_performance"),
         "streaming": _profile("Streaming", tdp=5, gpu_min=200, gpu_max=600, boost=False, epp="power"),
         "emulation": _profile("Emulation", tdp=12, gpu_min=200, gpu_max=1100, boost=True, epp="performance"),
+        "auto": _profile("Auto power", tdp=15, auto=True),
     },
     "curves": {
         #                 45    55    65    70    75    80    85    90
@@ -41,8 +43,10 @@ DEFAULTS = {
         "even": _curve("Even", 1500, 2000, 3000, 3600, 4300, 5200, 6300, 7300),
         "cool": _curve("Cool", 2000, 2800, 4000, 4800, 5600, 6400, 7000, 7300),
     },
-    "automation": {"ac_profile": None, "low_profile": None, "low_percent": 20, "hold": True, "notify": True},
+    "automation": {"ac_profile": None, "dock_profile": None, "low_profile": None, "low_percent": 20, "hold": True,
+                   "notify": True},
     "games": {},      # appid -> {"name", "profile"}
+    "levels": {},     # appid -> {"name", "brightness", "volumes": {output name: volume}}
     "insights": {},   # appid -> {"name", "watts", "minutes", "temp"}
     "updates": {"auto": True, "notified": ""},
     "led": None,
@@ -72,6 +76,17 @@ def clean_appid(appid):
     return appid
 
 
+def clean_levels(name, levels):
+    def share(value):
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 1:
+            raise ValueError("Levels go from 0 to 1")
+        return round(float(value), 3)
+
+    brightness, volumes = levels.get("brightness"), levels.get("volumes") or {}
+    return {"name": str(name)[:100], "brightness": None if brightness is None else share(brightness),
+            "volumes": {str(k)[:100]: share(v) for k, v in list(volumes.items())[-LEVEL_DEVICES:]}}
+
+
 def clean_profile(data, curves):
     def boolean(key):
         value = data.get(key)
@@ -88,10 +103,12 @@ def clean_profile(data, curves):
     if low is not None or high is not None:
         low, high = low or GPU_MIN, high or GPU_MAX
         low = min(low, high)
-    fan = data.get("fan")
+    fan, auto = data.get("fan"), bool(data.get("auto"))
+    tdp = _ranged(data.get("tdp"), TDP_MIN, TDP_MAX, "Power limit")
     return {
         "name": clean_name(data.get("name")),
-        "tdp": _ranged(data.get("tdp"), TDP_MIN, TDP_MAX, "Power limit"),
+        # With auto on, tdp is the most it may use.
+        "tdp": TDP_MAX if auto and tdp is None else tdp, "auto": auto,
         "gpu_min": low, "gpu_max": high,
         "boost": boolean("boost"), "smt": boolean("smt"),
         "cpu_max": _ranged(data.get("cpu_max"), 400, 6000, "CPU maximum"),
@@ -120,6 +137,9 @@ class Config:
             merged["curves"] = {k: {"name": clean_name(c["name"]), "points": clean_points(c["points"])}
                                 for k, c in merged["curves"].items()}
             merged["profiles"] = {k: clean_profile(p, merged["curves"]) for k, p in merged["profiles"].items()}
+            if saved.get("version", 1) < 2:  # settings from before auto power existed
+                merged["profiles"].setdefault("auto", copy.deepcopy(DEFAULTS["profiles"]["auto"]))
+            merged["levels"] = {clean_appid(a): clean_levels(g["name"], g) for a, g in merged["levels"].items()}
             merged["profiles"][STEAM] = copy.deepcopy(DEFAULTS["profiles"][STEAM])
             self.data = merged
             self._drop_dangling()
@@ -145,7 +165,7 @@ class Config:
         d, known = self.data, self.data["profiles"]
         if d["default_profile"] not in known:
             d["default_profile"] = STEAM
-        for key in ("ac_profile", "low_profile"):
+        for key in ("ac_profile", "dock_profile", "low_profile"):
             if d["automation"][key] not in known:
                 d["automation"][key] = None
         d["games"] = {a: g for a, g in d["games"].items() if g.get("profile") in known}
@@ -207,10 +227,19 @@ class Config:
             self.data["games"][appid] = {"name": str(name)[:100], "profile": self._require_profile(pid)}
         self.save()
 
+    def set_levels(self, appid, name, levels):
+        """Brightness and volume for one game. None forgets them."""
+        appid = clean_appid(appid)
+        if levels is None:
+            self.data["levels"].pop(appid, None)
+        else:
+            self.data["levels"][appid] = clean_levels(name, levels)
+        self.save()
+
     def set_automation(self, changes):
         auto = self.data["automation"]
         for key, value in changes.items():
-            if key in ("ac_profile", "low_profile"):
+            if key in ("ac_profile", "dock_profile", "low_profile"):
                 auto[key] = None if value is None else self._require_profile(value)
             elif key == "low_percent":
                 auto[key] = _ranged(value, 5, 50, "Battery level")
@@ -218,8 +247,8 @@ class Config:
                 auto[key] = bool(value)
         self.save()
 
-    def resolve(self, appid, on_ac, percent):
-        """(profile id, reason). Low battery wins, then the game, then charger, then default."""
+    def resolve(self, appid, on_ac, percent, docked=False):
+        """(profile id, reason). Low battery wins, then the game, the dock, the charger, the default."""
         d, auto = self.data, self.data["automation"]
         if not d["enabled"]:
             return STEAM, "paused"
@@ -227,6 +256,8 @@ class Config:
             return auto["low_profile"], "low_battery"
         if appid and appid in d["games"]:
             return d["games"][appid]["profile"], "game"
+        if auto["dock_profile"] and docked:
+            return auto["dock_profile"], "docked"
         if auto["ac_profile"] and on_ac:
             return auto["ac_profile"], "charger"
         return d["default_profile"], "default"

@@ -34,13 +34,21 @@ Anyone who can push to the repository can run code on your Deck as root, so prot
 | Tab | What it does |
 | --- | --- |
 | Home | Pick a profile, give the running game its own, live readings |
-| Power | Profiles: power limit (3-15 W), GPU range, CPU cap, boost, SMT, energy preference, governor, fan curve. Automatic switching on charger or low battery |
+| Power | Profiles: power limit (3-15 W), GPU range, CPU cap, boost, SMT, energy preference, governor, fan curve. Auto power. Automatic switching on a TV or monitor, charger or low battery |
 | Fan | Draw fan curves by touch or slider, with the live fan speed on the graph |
 | Battery | Health, charge limit, playtime target, and the real power use of each game |
-| Games | Proton version, resolution, launch option switches, shader cache, Proton file reset with backup |
-| System | Brightness, volume and power light, power menu, updates, Wi-Fi power saving, SSH, storage clean-up |
+| Games | Own profile, brightness and volume, Proton version, resolution, launch option switches, shader cache, Proton file reset with backup |
+| System | Brightness, volume and power light, power menu, updates, restarting sound, Wi-Fi or Bluetooth, Wi-Fi power saving, SSH, storage clean-up |
 
-Which profile wins: low battery, then the game's own, then charger, then your default.
+Which profile wins: low battery, then the game's own, then TV or monitor, then charger, then your default.
+
+**Auto power:** choose the Auto power profile, or set any profile's power limit to Auto. While a game runs, it looks at how
+busy the GPU and the busiest CPU thread are, lowers the limit step by step while there is room, and raises it within seconds
+when the game needs more. Set a frame limit in Steam too: a game without one always takes everything it can get. If a
+sensor can't be read, it goes back to the profile's full limit.
+
+**Brightness and volume per game:** turn on "Remember for this game" under Games > Screen and sound. Each sound output has
+its own level, so a speaker volume is never used for headphones. With Steam's automatic brightness on, the brightness will still drift.
 
 **Playtime target:** choose "make it last 3 hours" and the power limit follows the measured battery drain.
 
@@ -62,9 +70,9 @@ Which profile wins: low battery, then the game's own, then charger, then your de
 ```
 npm install
 npm run build && npm run package   # out/deck-command.zip
-npm test                           # launch options and backend, on a simulated Deck
+npm test                           # everything but the screens, on a simulated Deck, with random failing hardware
 sh tests/guard.sh                  # the fan watchdog script
-python dev/server.py               # preview in a browser at http://localhost:8377
+python dev/server.py               # preview in a browser at http://localhost:8377; dev/e2e.js and dev/monkey.js test it
 ```
 
 Logs on the Deck: `~/homebrew/logs/deck-command/`. Settings: `~/homebrew/settings/deck-command/settings.json`.

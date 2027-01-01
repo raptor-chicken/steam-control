@@ -26,7 +26,8 @@ export function Home({ state }: TabProps) {
   const choose = (pid: string) => update(own && game ? api.setGameProfile(game.appid, game.name, pid) : api.setDefaultProfile(pid));
   const hottest = Math.max(t?.temps.gpu ?? 0, t?.temps.cpu ?? 0) || null;
   // Automation can run a different profile than the one picked here, so name it.
-  const now = state.active !== chosen ? `Now ${config.profiles[state.active]?.name}: ${reasonText[state.reason].toLowerCase()}` : reasonText[state.reason];
+  const reason = state.active !== chosen ? `Now ${config.profiles[state.active]?.name}: ${reasonText[state.reason].toLowerCase()}` : reasonText[state.reason];
+  const now = t?.auto ? `${reason}, ${num(t.tdp, " W")} now` : reason;
   return (
     <>
       {problems(state).map((text) => <Warning key={text}>{text}</Warning>)}

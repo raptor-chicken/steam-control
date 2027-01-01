@@ -2,6 +2,7 @@
 // because Valve can rename or remove these in any Steam update.
 import { Router } from "@decky/ui";
 import type { Game } from "./api";
+import type { Output } from "./levels";
 
 const client = (): any => (window as any).SteamClient;
 export const isShortcut = (appid: string) => Number(appid) >= 2 ** 31;
@@ -95,18 +96,24 @@ export function watchBrightness(onChange: (value: number) => void): () => void {
 export const setBrightness = (value: number) => client()?.System?.Display?.SetBrightness?.(value);
 
 const OUTPUT = 1;
-export interface Volume { device: number; value: number }
-export function watchVolume(onChange: (volume: Volume) => void): () => void {
+export function watchVolume(onChange: (output: Output) => void): () => void {
   try {
     const audio = client().System.Audio;
     const read = async () => {
       const info = await audio.GetDevices();
       const device = info?.vecDevices?.find((d: any) => d.id === info.activeOutputDeviceId);
-      if (device) onChange({ device: device.id, value: device.flOutputVolume });
+      if (device) onChange({ device: device.id, name: device.sName || `Output ${device.id}`, value: device.flOutputVolume });
     };
-    read().catch(() => {});
-    const reg = audio.RegisterForDeviceVolumeChanged(() => void read().catch(() => {}));
-    return () => reg?.unregister?.();
+    const reread = () => void read().catch(() => {});
+    reread();
+    // Plugging in headphones changes the active output a moment later.
+    const timers = new Set<ReturnType<typeof setTimeout>>();
+    const soon = () => void timers.add(setTimeout(reread, 800));
+    const regs = [audio.RegisterForDeviceVolumeChanged(reread), audio.RegisterForDeviceAdded?.(soon), audio.RegisterForDeviceRemoved?.(soon)];
+    return () => {
+      regs.forEach((reg: any) => reg?.unregister?.());
+      timers.forEach(clearTimeout);
+    };
   } catch {
     return () => {};
   }

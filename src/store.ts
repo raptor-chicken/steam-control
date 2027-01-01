@@ -20,6 +20,8 @@ const subscribe = (fn: () => void) => {
   listeners.add(fn);
   return () => void listeners.delete(fn);
 };
+/** Runs on every change, also while the panel is closed. */
+export const watchState = (fn: (state: State) => void) => subscribe(() => state && fn(state));
 export const useAppState = () => useSyncExternalStore(subscribe, () => state);
 
 /** Live readings, polled only while the panel is really on screen. */

@@ -4,10 +4,12 @@ import json
 import os
 import time
 
+from .auto import AutoPower
 from .config import FIELDS, STEAM
 from .hw import TDP_MAX, TDP_MIN
 
 SLOW_TICK = 5  # seconds between checks when no custom fan curve is running
+RETRY_MAX = 300  # longest wait, in seconds, before trying a failed setting again
 RESERVE = 0.03  # battery share the playtime target keeps untouched
 
 
@@ -31,14 +33,20 @@ class Engine:
         self.originals = self._load_originals()
         self.game = None  # {"appid", "name"}
         self.active, self.reason = STEAM, "default"
-        self.errors = []
         self.playtime = None
+        self.auto = AutoPower()
         self._lock = asyncio.Lock()
         self._applied = None
+        self._failed = {}  # setting -> message, or None when it just could not be read
+        self._retry_wait, self._retry_at = SLOW_TICK, 0.0
         self._fan_id = None
         self._slept = None
         self._last_slow = None
         self._samples = None
+
+    @property
+    def errors(self):
+        return [f"{key}: {message}" for key, message in self._failed.items() if message]
 
     # ---- remembering the original values ----------------------------------
     def _load_originals(self):
@@ -84,22 +92,29 @@ class Engine:
         want["gpu"] = [profile["gpu_min"], profile["gpu_max"]] if profile["gpu_max"] is not None else None
         if self.playtime and self.playtime["tdp"] is not None:
             want["tdp"] = self.playtime["tdp"]
+        if self.auto_active() and self.auto.level is not None:
+            want["tdp"] = min(want["tdp"], self.auto.level)
         # These governors manage the preference themselves and reject a custom one.
         governor = want["governor"] or self.hw.get_governor()
         if governor == "performance":
             want["epp"] = None
         return want
 
-    def _apply_hardware(self, want):
-        errors = []
+    def _apply_hardware(self, want, only=None):
+        """Write every setting, or just those in `only`, and note what failed."""
         for key, read, write, restore in self._steps():
+            if only and key not in only:
+                continue
+            self._failed.pop(key, None)
             value = want.get(key)
             try:
                 if value is not None:
                     if key not in self.originals:
                         original = read()
-                        if original is None or original == [None, None]:
-                            continue  # this Deck has no such control; the UI hides it too
+                        if original is None:
+                            # Usually this Deck has no such control, and the UI hides it too.
+                            self._failed[key] = None
+                            continue
                         self.originals[key] = original
                         self._save_originals()
                     write(value)
@@ -108,8 +123,10 @@ class Engine:
                     del self.originals[key]
                     self._save_originals()
             except (OSError, TypeError) as e:
-                errors.append(f"{key}: {e}")
-        return errors
+                self._failed[key] = str(e)
+        if self._failed:
+            self._retry_at = self.clock.awake() + self._retry_wait
+            self._retry_wait = min(RETRY_MAX, self._retry_wait * 2)
 
     def _drifted(self, want):
         """True when something else (usually Steam's own sliders) changed a value we hold."""
@@ -125,19 +142,29 @@ class Engine:
     async def refresh(self, force=False):
         async with self._lock:
             battery = self.hw.battery() or {}
-            pid, reason = self.config.resolve(self.game and self.game["appid"], self.hw.on_ac(), battery.get("percent"))
+            pid, reason = self.config.resolve(self.game and self.game["appid"], self.hw.on_ac(), battery.get("percent"),
+                                              self.hw.docked())
             profile = self.config.data["profiles"][pid]
-            want = self._wanted(profile)
             switched = pid != self.active
+            if switched:
+                self.auto.reset()
             self.active, self.reason = pid, reason
+            want = self._wanted(profile)
             hold = self.config.data["automation"]["hold"]
-            if force or want != self._applied or (hold and self._drifted(want)):
-                errors = self._apply_hardware(want)
-                if errors and errors != self.errors:
-                    self.log.warning("profile %s: %s", pid, "; ".join(errors))
-                self.errors, self._applied = errors, want
+            before = self.errors
+            if force or want != self._applied:
+                self._retry_wait = SLOW_TICK
+                self._apply_hardware(want)
+            elif hold and self._drifted(want):
+                self._apply_hardware(want)
+            elif self._failed and self.clock.awake() >= self._retry_at:
+                # CPU threads that come back on start with stock settings, so then redo everything.
+                self._apply_hardware(want, None if "smt" in self._failed else set(self._failed))
+            self._applied = want
+            if self.errors and self.errors != before:
+                self.log.warning("profile %s: %s", pid, "; ".join(self.errors))
             await self._apply_fan(profile["fan"], force)
-        if switched and reason in ("game", "charger", "low_battery") and self.config.data["automation"]["notify"]:
+        if switched and reason in ("game", "docked", "charger", "low_battery") and self.config.data["automation"]["notify"]:
             await self.notify(profile["name"], reason)
 
     async def _apply_fan(self, curve_id, force):
@@ -162,7 +189,13 @@ class Engine:
         """Put every value we changed back."""
         async with self._lock:
             await self.fan.stop()
-            self._apply_hardware({})
+            for _ in range(4):
+                self._apply_hardware({})
+                if not self._failed:
+                    break
+                await asyncio.sleep(0.25)
+            if self._failed:
+                self.log.warning("could not restore: %s", "; ".join(self.errors))
             self._applied = None
             self.active = STEAM
 
@@ -172,6 +205,7 @@ class Engine:
         if (new and new["appid"]) != (self.game and self.game["appid"]):
             self.store_insight()
             self.game = new
+            self.auto.reset()
             self._samples = {"watts": 0.0, "temp": 0.0, "n": 0} if new else None
         await self.refresh()
 
@@ -195,8 +229,40 @@ class Engine:
         mix = lambda key: round((old[key] * weight + s[key] / s["n"] * minutes) / (weight + minutes), 1)
         insights[game["appid"]] = {"name": game["name"], "watts": mix("watts"), "temp": mix("temp"),
                                    "minutes": round(old["minutes"] + minutes)}
-        self.config.save()
         self._samples = {"watts": 0.0, "temp": 0.0, "n": 0}
+        try:
+            self.config.save()
+        except OSError as e:  # statistics must never get in the way of switching or restoring
+            self.log.warning("could not save power use: %s", e)
+
+    # ---- auto power -------------------------------------------------------
+    def auto_active(self):
+        """Only while a game runs: menus would teach it nothing."""
+        return bool(self.game) and self.config.data["profiles"].get(self.active, {}).get("auto", False)
+
+    async def _step_auto(self, now):
+        before = self.auto.level
+        ceiling = self.config.data["profiles"][self.active]["tdp"]
+        if self.playtime and self.playtime["tdp"] is not None:
+            ceiling = min(ceiling, self.playtime["tdp"])
+        try:
+            self.auto.step(self.hw.load(), ceiling, now)
+        except Exception:
+            self.log.exception("auto power failed, using the full limit")
+            self.auto.reset()
+        if self.auto.level != before:
+            await self._write_tdp()
+
+    async def _write_tdp(self):
+        """Auto power changes the limit often, so touch nothing but the limit."""
+        async with self._lock:
+            want = self._wanted(self.config.data["profiles"][self.active])
+            if self._applied and {**self._applied, "tdp": want["tdp"]} == want:
+                if want["tdp"] != self._applied["tdp"]:
+                    self._apply_hardware(want, {"tdp"})
+                    self._applied = want
+                return
+        await self.refresh()
 
     # ---- playtime target --------------------------------------------------
     async def start_playtime(self, hours):
@@ -257,6 +323,7 @@ class Engine:
         await self.fan.tick()
         if resumed:
             # Firmware resets limits during suspend, so write everything again.
+            self.auto.reset()
             self.log.info("resumed from sleep, reapplying")
             await self.refresh(force=True)
             await self.fan.verify()
@@ -268,6 +335,8 @@ class Engine:
             if self.playtime:
                 self._step_playtime(battery)
             await self.refresh()
+        if self.auto_active():
+            await self._step_auto(awake)
 
     async def on_resume(self):
         """Replaced by the plugin to restore the LED and Wi-Fi choices."""
@@ -280,4 +349,4 @@ class Engine:
                 raise
             except Exception:
                 self.log.exception("automation tick failed")
-            await asyncio.sleep(1 if self.fan.active else SLOW_TICK)
+            await asyncio.sleep(1 if self.fan.active or self.auto_active() else SLOW_TICK)

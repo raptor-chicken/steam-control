@@ -22,9 +22,11 @@ export const CSS = `
 .dc button.dc-cell.dc-wrap i { white-space: normal; }
 .dc button.dc-plain { width: auto; height: 36px !important; min-height: 0; padding: 0 8px !important; text-align: center; font-size: 14px; font-weight: 500; background: rgba(255,255,255,.1) !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dc button.dc-small { height: 32px !important; padding: 0 !important; font-size: 12.5px; }
+/* Three to a row: smaller, and names may take two lines instead of being cut off. */
+.dc button.dc-tight { padding: 0 3px !important; font-size: 12.5px; line-height: 1.15 !important; white-space: normal; }
 .dc button.dc-on { background: #1a74c4 !important; color: #fff !important; }
 .dc button.dc-on i { color: #e6f1fb; }
-.dc button:disabled { opacity: .45; }
+.dc button:disabled, .dc button.dc-busy { opacity: .45; }
 .dc-pill { flex: none; font-size: 12px; font-weight: 700; }
 .dc-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
 .dc button.dc-back { flex: none; width: 38px; height: 34px !important; padding: 0 !important; font-size: 20px; background: rgba(255,255,255,.1) !important; }
@@ -97,9 +99,10 @@ export const Switch = ({ label, hint, on, onChange, disabled }: {
 );
 
 export interface Action { label: string; onClick: () => void; disabled?: boolean }
-export const Buttons = ({ items, cols }: { items: Action[]; cols?: number }) => (
+/** While `busy`, presses do nothing. The buttons stay enabled, because a disabled one loses controller focus. */
+export const Buttons = ({ items, cols, busy }: { items: Action[]; cols?: number; busy?: boolean }) => (
   <Grid cols={cols ?? items.length}>
-    {items.map((b, i) => <DialogButton key={i} className="dc-plain" disabled={b.disabled} onClick={b.onClick}>{b.label}</DialogButton>)}
+    {items.map((b, i) => <DialogButton key={i} className={`dc-plain${busy ? " dc-busy" : ""}`} aria-disabled={busy} disabled={b.disabled} onClick={() => { if (!busy) b.onClick(); }}>{b.label}</DialogButton>)}
   </Grid>
 );
 
@@ -109,7 +112,7 @@ export const Choices = ({ options, value, onPick, cols = 1, small, disabled }: {
 }) => (
   <Grid cols={cols}>
     {options.map((o) => (
-      <DialogButton key={String(o.data)} className={`dc-plain${small ? " dc-small" : ""}${o.data === value ? " dc-on" : ""}`} aria-pressed={o.data === value}
+      <DialogButton key={String(o.data)} className={`dc-plain${small ? " dc-small" : cols === 3 ? " dc-tight" : ""}${o.data === value ? " dc-on" : ""}`} aria-pressed={o.data === value}
         disabled={disabled} onClick={() => onPick(o.data)}>{o.label}</DialogButton>
     ))}
   </Grid>
@@ -145,13 +148,14 @@ export function Detail({ title, onBack, children }: { title: string; onBack: () 
     const first = ["button.dc-plain.dc-on", "button.dc-cell", "button"].map((q) => el.querySelector<HTMLElement>(`${q}:not(:disabled)`)).find(Boolean);
     first?.focus();
   }, []);
-  // A button can vanish once it has done its job. Keep focus here, or B would close the plugin.
+  // A button can vanish or switch off once it has done its job. Keep focus here, or B would close the plugin.
   const last = useRef<Element | null>(null);
   useEffect(() => {
     const el = body.current;
-    if (!el || !last.current || last.current.isConnected) return;
+    if (!el || !last.current || (last.current.isConnected && !last.current.matches(":disabled"))) return;
     last.current = null;
-    if (!el.contains(el.ownerDocument.activeElement)) el.querySelector<HTMLElement>("button")?.focus();
+    const now = el.ownerDocument.activeElement;
+    if (!now || !el.contains(now) || now.matches(":disabled")) el.querySelector<HTMLElement>("button")?.focus();
   });
   return (
     <Focusable onCancelActionDescription="Back" onCancelButton={(e) => { e.preventDefault(); e.stopPropagation(); onBack(); }}>
@@ -204,6 +208,7 @@ export const askName = (title: string, initial: string, onSave: (name: string) =
 export const reasonText: Record<Reason, string> = {
   default: "Your default",
   game: "Set for this game",
+  docked: "On a TV or monitor",
   charger: "On charger",
   low_battery: "Battery is low",
   paused: "Deck Command is off",

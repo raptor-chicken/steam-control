@@ -7,31 +7,30 @@ import { update } from "../store";
 import { Buttons, bytes, Cell, choiceLabel, Choices, confirm, Detail, Grid, Note, Pages, Pick, Stats, Switch } from "../ui";
 
 const RESOLUTIONS = ["Default", "Native", "1280x800", "1280x720", "1152x720", "1024x640", "960x600", "1920x1080", "1920x1200"];
-type View = "game" | "profile" | "proton" | "resolution" | "fixes" | "files" | null;
+type View = "game" | "profile" | "proton" | "resolution" | "fixes" | "files" | "levels" | null;
 let lastGame: string | null = null;
 
 function Files({ game, running, size, busy, act, back }: {
   game: Game; running: boolean; size: GameStorage; busy: boolean; act: (work: Promise<GameStorage>) => void; back: () => void;
 }) {
   const { appid, name } = game;
-  const off = busy || running;
   return (
     <Detail title="Game files" onBack={back}>
       <Stats items={[["Shader cache", bytes(size.shader)], ["Proton files", size.has_prefix ? bytes(size.prefix) : "None"]]} />
       {running && <Note>Close the game to change its files.</Note>}
-      <Buttons cols={1} items={[
-        { label: "Clear shader cache", disabled: off || !size.shader, onClick: () => confirm("Clear the shader cache?", `Frees ${bytes(size.shader)}. ${name} may stutter at first while it rebuilds.`, "Clear", () => act(api.clearShaders(appid))) },
+      <Buttons cols={1} busy={busy} items={[
+        { label: "Clear shader cache", disabled: running || !size.shader, onClick: () => confirm("Clear the shader cache?", `Frees ${bytes(size.shader)}. ${name} may stutter at first while it rebuilds.`, "Clear", () => act(api.clearShaders(appid))) },
         ...(size.has_prefix ? [{
-          label: "Reset Proton files", disabled: off || size.has_backup,
+          label: "Reset Proton files", disabled: running || size.has_backup,
           onClick: () => confirm(`Reset Proton files for ${name}?`, "Fixes many games that stopped starting. The old files, including any saves inside, are kept as a backup you can restore.", "Reset", () => act(api.resetPrefix(appid))),
         }] : []),
       ]} />
       {size.has_backup && (
         <>
           <Note>You have a backup from your last reset ({bytes(size.backup)}).</Note>
-          <Buttons items={[
-            { label: "Restore backup", disabled: off, onClick: () => confirm("Restore the backup?", size.has_prefix ? "The current files become the new backup, so nothing is lost." : "The game gets its old files back.", "Restore", () => act(api.restorePrefix(appid))) },
-            { label: "Delete backup", disabled: off, onClick: () => confirm("Delete the backup?", `Frees ${bytes(size.backup)}. Saves that exist only in this backup are gone for good.`, "Delete for good", () => act(api.deletePrefixBackup(appid)), true) },
+          <Buttons busy={busy} items={[
+            { label: "Restore backup", disabled: running, onClick: () => confirm("Restore the backup?", size.has_prefix ? "The current files become the new backup, so nothing is lost." : "The game gets its old files back.", "Restore", () => act(api.restorePrefix(appid))) },
+            { label: "Delete backup", disabled: running, onClick: () => confirm("Delete the backup?", `Frees ${bytes(size.backup)}. Saves that exist only in this backup are gone for good.`, "Delete for good", () => act(api.deletePrefixBackup(appid)), true) },
           ]} />
         </>
       )}
@@ -83,6 +82,22 @@ function GameSettings({ game, state, view, open, top }: {
       </Detail>
     );
   }
+  const levels = state.config.levels[appid];
+  const percent = (v: number) => `${Math.round(v * 100)}%`;
+  if (view === "levels") {
+    const known: [string, string][] = levels ? [
+      ...(levels.brightness !== null ? [["Brightness", percent(levels.brightness)] as [string, string]] : []),
+      ...Object.entries(levels.volumes).slice(-3).map(([output, v]): [string, string] => [output, percent(v)]),
+    ] : [];
+    return (
+      <Detail title="Screen and sound" onBack={back}>
+        <Switch label="Remember for this game" hint="Your usual levels return when it closes" on={!!levels}
+          onChange={(on) => update(api.setGameLevels(appid, name, on ? { brightness: null, volumes: {} } : null))} />
+        <Note>{levels ? "Change brightness or volume while playing and it sticks to this game. Speakers and headphones are kept apart." : "Useful for a game that is always too dark or too loud."}</Note>
+        {known.length > 0 && <Stats items={known} />}
+      </Detail>
+    );
+  }
   const fixes = details ? LAUNCH_TOGGLES.filter((t) => isOn(details.launchOptions, t)).length : 0;
   return (
     <>
@@ -93,8 +108,9 @@ function GameSettings({ game, state, view, open, top }: {
         <Cell label="Proton version" value={details ? choiceLabel(tools, details.compatTool) : "Waiting…"} disabled={!details || tools.length < 2} onClick={() => open("proton")} />
         <Cell label="Resolution" value={resolution ?? "Not available"} disabled={resolution === null} onClick={() => open("resolution")} />
       </Grid>
-      <Grid cols={1}>
+      <Grid>
         <Cell label="Quick fixes" value={fixes ? `${fixes} on` : "None on"} disabled={!details} onClick={() => open("fixes")} />
+        <Cell label="Screen and sound" value={levels ? "Remembered" : "Same as usual"} onClick={() => open("levels")} />
       </Grid>
     </>
   );

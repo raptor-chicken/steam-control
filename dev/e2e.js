@@ -20,11 +20,14 @@ window.e2e = async () => {
   const slide = (name, to) => input(label(name), to);
   const toggle = async (name) => { tap(label(name)); await wait(400); };
   // Every screen has to fit the panel. This lists the ones that don't.
-  const tall = [], seen = [];
+  const tall = [], seen = [], cut = new Set();
   const fits = (name) => {
     const el = document.getElementById("scroll"), over = el.scrollHeight - el.clientHeight;
     seen.push(name);
     if (over > 0) tall.push(`${name} +${over}px`);
+    // Labels and button texts are ours, so they must never be cut off. Values can hold any name.
+    for (const t of document.querySelectorAll(".dc button.dc-plain, .dc button i, .dc-tab span, .dc-stat span, .dc-head b"))
+      if (t.scrollWidth > t.clientWidth + 1 || t.scrollHeight > t.clientHeight + 3) cut.add(`${name}: ${t.textContent}`);
   };
   const tdp = async () => (await call("get_telemetry")).tdp;
   const state = () => call("get_state");
@@ -168,6 +171,58 @@ window.e2e = async () => {
   check("the panel notices by itself", document.body.textContent.includes("Now Eco: battery is low"), true);
   await call("sim", "sys/class/power_supply/BAT1/capacity", 80);
 
+  // Auto power, in a game that needs about 9 W
+  const until = async (fn, ms) => { for (const end = Date.now() + ms; Date.now() < end; await wait(200)) if (await fn()) return true; return false; };
+  await press("Auto power");
+  runGame(413150, "Stardew Valley");
+  check("auto power lowers the limit in a game", await until(async () => (await tdp()) < 15, 20000), true);
+  await wait(1700);
+  check("Home shows the limit it chose", /\d+ W now/.test(document.body.textContent), true);
+  fits("Home with auto power");
+  await tab("Power");
+  await open("Power limit");
+  fits("Power limit, auto");
+  check("auto is shown as chosen", [button("Auto").getAttribute("aria-pressed"), !!label("At most")], ["true", true]);
+
+  // Brightness and volume per game
+  const near = (got, want) => got.every((v, i) => Math.abs(v - want[i]) < 0.02);
+  await tab("Games");
+  await wait(300);
+  if (value("Game, running now") !== "Stardew Valley") await choose("Game, running now", "Stardew Valley");
+  await open("Screen and sound");
+  await toggle("Remember for this game");
+  await wait(1200);
+  setLevels(0.9, 0.2);
+  await wait(3200);
+  fits("Screen and sound for a game");
+  check("levels are remembered for the game", (await state()).config.levels["413150"], { name: "Stardew Valley", brightness: 0.9, volumes: { Speaker: 0.2 } });
+  plugOutput(9);
+  await wait(1200);
+  check("headphones keep their own volume", levels()[1], 0.25);
+  plugOutput(7);
+  await wait(300);
+  runGame(null);
+  await wait(900);
+  check("your levels return after the game", near(levels(), [0.6, 0.4]), true);
+  check("so does the full limit", await tdp(), 15);
+  runGame(413150, "Stardew Valley");
+  await wait(900);
+  check("and the game's levels when it starts again", near(levels(), [0.9, 0.2]), true);
+  runGame(null);
+  await wait(900);
+
+  // Docked profile
+  await tab("Power");
+  await open("Automatic switching");
+  await choose("On a TV or monitor", "Performance");
+  await choose("When battery is low", "Eco");
+  await choose("Battery is low at", "15%");
+  fits("Automatic switching, all set");
+  await call("sim", "sys/class/drm/card0-DP-1/status", "connected");
+  check("a monitor switches the profile", await until(async () => (await state()).reason === "docked", 8000), true);
+  await call("sim", "sys/class/drm/card0-DP-1/status", "disconnected");
+  check("unplugging it switches back", await until(async () => (await state()).active === "auto", 8000), true);
+
   await tab("System");
   await wait(600);
   fits("System");
@@ -194,6 +249,13 @@ window.e2e = async () => {
   check("shutdown asks first", steamLog.some((l) => l[0] === "ShutdownPC"), false);
   await press("Cancel");
   await back();
+  await open("Fix problems");
+  await press("Restart sound");
+  check("restarting sound asks first", (await call("commands")).some((c) => c.includes("pipewire")), false);
+  await press("Restart");
+  check("sound is restarted and says so", await until(() => document.body.textContent.includes("Sound restarted"), 6000), true);
+  fits("Fix problems");
+  await back();
   await open("Updates");
   await press("Check for updates");
   await wait(300);
@@ -216,5 +278,6 @@ window.e2e = async () => {
   check("off returns power and fan to SteamOS", [await tdp(), end.fan.active, end.active], [15, false, "steam"]);
   check("errors are shown, not swallowed", await call("save_profile", "steam", {}).catch((e) => e.message), "Steam default can't be edited");
   check(`all ${seen.length} screens fit without scrolling`, tall, []);
+  check("no label or button text is cut off", [...cut], []);
   return out;
 };

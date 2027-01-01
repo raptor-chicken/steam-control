@@ -1,4 +1,5 @@
 import { callable, toaster } from "@decky/api";
+import type { Levels } from "./levels";
 
 export interface Profile {
   name: string;
@@ -11,11 +12,14 @@ export interface Profile {
   governor: string | null;
   epp: string | null;
   fan: string | null;
+  /** Find the lowest limit the game is happy with. tdp is then the most it may use. */
+  auto: boolean;
 }
 export type Points = [temp: number, rpm: number][];
 export interface Curve { name: string; points: Points }
 export interface Automation {
   ac_profile: string | null;
+  dock_profile: string | null;
   low_profile: string | null;
   low_percent: number;
   hold: boolean;
@@ -23,7 +27,7 @@ export interface Automation {
 }
 export interface Game { appid: string; name: string }
 export interface Insight { name: string; watts: number; minutes: number; temp: number }
-export type Reason = "default" | "game" | "charger" | "low_battery" | "paused";
+export type Reason = "default" | "game" | "docked" | "charger" | "low_battery" | "paused";
 export interface Playtime {
   hours: number;
   minutes_left: number;
@@ -40,12 +44,15 @@ export interface State {
     curves: Record<string, Curve>;
     automation: Automation;
     games: Record<string, { name: string; profile: string }>;
+    levels: Record<string, Levels & { name: string }>;
     insights: Record<string, Insight>;
     updates: { auto: boolean };
   };
   caps: {
     tdp: [number, number] | null;
     gpu: [number, number] | null;
+    auto: boolean;
+    dock: boolean;
     cpu_mhz: [number, number] | null;
     smt: boolean;
     boost: boolean;
@@ -95,6 +102,8 @@ export interface Telemetry {
   playtime: Playtime | null;
   active: string;
   reason: Reason;
+  /** Auto power is steering the limit right now. */
+  auto: boolean;
 }
 export interface GameStorage { shader: number; prefix: number; backup: number; has_prefix: boolean; has_backup: boolean }
 export interface StorageOverview {
@@ -121,6 +130,7 @@ export const api = {
   setRunningGame: callable<[string | null, string], State>("set_running_game"),
   setDefaultProfile: callable<[string], State>("set_default_profile"),
   setGameProfile: callable<[string, string, string | null], State>("set_game_profile"),
+  setGameLevels: callable<[string, string, Levels | null], State>("set_game_levels"),
   saveProfile: callable<[string | null, Profile], State>("save_profile"),
   deleteProfile: callable<[string], State>("delete_profile"),
   saveCurve: callable<[string | null, string, Points], State>("save_curve"),
@@ -144,6 +154,7 @@ export const api = {
   checkUpdate: callable<[], State>("check_update"),
   prepareUpdate: callable<[], PreparedUpdate>("prepare_update"),
   setAutoUpdate: callable<[boolean], State>("set_auto_update"),
+  fix: callable<["sound" | "wifi" | "bluetooth"], string>("fix"),
   setSsh: callable<[boolean], SystemInfo>("set_ssh"),
 };
 

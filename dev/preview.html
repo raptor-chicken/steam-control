@@ -61,6 +61,12 @@ setInterval(async () => { for (const [n, ...a] of await (await fetch("/events"))
 // A pretend Steam client. steamLog records what the plugin asked it to do.
 window.steamLog = []; const note = (n) => (...a) => { steamLog.push([n, ...a]); };
 let life = () => {}; const apps = {};
+// Like Steam, every change of brightness or volume is reported to all listeners.
+const screen_ = { value: 0.6, fns: new Set() }, sound = { id: 7, fns: new Set(), vec: [{ id: 7, sName: "Speaker", flOutputVolume: 0.4 }, { id: 9, sName: "Headphones", flOutputVolume: 0.25 }] };
+const listen = (set, f) => { set.add(f); return { unregister: () => set.delete(f) }; };
+window.levels = () => [screen_.value, sound.vec.find((d) => d.id === sound.id).flOutputVolume];
+window.setLevels = (b, v) => { SteamClient.System.Display.SetBrightness(b); SteamClient.System.Audio.SetDeviceVolume(sound.id, 1, v); };
+window.plugOutput = (id) => { sound.id = id; sound.fns.forEach((f) => f()); };
 window.runGame = (appid, name) => { DFL.Router.MainRunningApp = appid ? { appid, display_name: name } : null; life(); };
 window.SteamClient = {
   GameSessions: { RegisterForAppLifetimeNotifications: (f) => ((life = f), { unregister() {} }) },
@@ -71,8 +77,9 @@ window.SteamClient = {
     SpecifyCompatTool: note("SpecifyCompatTool"), GetResolutionOverrideForApp: async () => "Default", SetAppResolutionOverride: note("SetAppResolutionOverride"),
   },
   System: {
-    Display: { RegisterForBrightnessChanges: (f) => (f({ flBrightness: 0.6 }), { unregister() {} }), SetBrightness: note("SetBrightness") },
-    Audio: { GetDevices: async () => ({ activeOutputDeviceId: 7, vecDevices: [{ id: 7, flOutputVolume: 0.4 }] }), RegisterForDeviceVolumeChanged: () => ({ unregister() {} }), SetDeviceVolume: note("SetDeviceVolume") },
+    Display: { RegisterForBrightnessChanges: (f) => { f({ flBrightness: screen_.value }); return listen(screen_.fns, f); }, SetBrightness: (v) => { note("SetBrightness")(v); screen_.value = v; screen_.fns.forEach((f) => f({ flBrightness: v })); } },
+    Audio: { GetDevices: async () => structuredClone({ activeOutputDeviceId: sound.id, vecDevices: sound.vec }), RegisterForDeviceVolumeChanged: (f) => listen(sound.fns, f),
+      SetDeviceVolume: (id, type, v) => { note("SetDeviceVolume")(id, type, v); sound.vec.find((d) => d.id === id).flOutputVolume = v; sound.fns.forEach((f) => f()); } },
     SuspendPC: note("SuspendPC"), RestartPC: note("RestartPC"), ShutdownPC: note("ShutdownPC"), SwitchToDesktop: note("SwitchToDesktop"),
   },
   User: { StartRestart: note("StartRestart") },
