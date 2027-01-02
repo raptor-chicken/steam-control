@@ -4,6 +4,7 @@ import random
 
 from fake_deck import ACPI, AMD, BAT, EC
 from test_backend import AC, Base
+from test_sleep_profiles import FakeWifi
 from deck_command.config import STEAM
 from deck_command.fan import MAX_RPM, SERVICE
 
@@ -24,6 +25,7 @@ class Soak(Base):
             return None if self.rng.random() < self.faults / 10 else read(rel)
         self.hw.write, self.hw.read = flaky_write, flaky_read
         self.hw.put("sys/class/drm/card0-DP-1/status", "disconnected")
+        self.wifi = self.eng.wifi = FakeWifi()
 
     def random_profile(self):
         r = self.rng
@@ -31,12 +33,12 @@ class Soak(Base):
         return {"name": "R", "tdp": maybe(r.randint(-5, 40)), "gpu_min": maybe(r.randint(0, 3000)), "gpu_max": maybe(r.randint(0, 3000)),
                 "boost": maybe(r.random() < 0.5), "smt": maybe(r.random() < 0.5), "cpu_max": maybe(r.randint(0, 9000)),
                 "governor": maybe(r.choice(["performance", "powersave"])), "epp": maybe(r.choice(["power", "performance"])),
-                "fan": maybe(r.choice(list(self.cfg.data["curves"]))), "auto": r.random() < 0.4}
+                "fan": maybe(r.choice(list(self.cfg.data["curves"]))), "auto": r.random() < 0.4, "wifi_awake": r.random() < 0.3}
 
     async def act(self):
         r, e, c, hw = self.rng, self.eng, self.cfg, self.hw
         profiles = list(c.data["profiles"])
-        kind = r.randrange(15)
+        kind = r.randrange(17)
         if kind == 0:
             c.set_default(r.choice(profiles))
         elif kind == 1 and len(profiles) < 15:
@@ -56,6 +58,7 @@ class Soak(Base):
             hw.put("sys/class/drm/card0-DP-1/status", r.choice(["connected", "disconnected"]))
         elif kind == 8:
             self.clock.suspended += r.choice([5, 600, 90000])
+            hw.put(f"{BAT}/charge_now", r.randint(0, 5000000))
         elif kind == 9:
             await (e.start_playtime(r.uniform(0, 20)) if r.random() < 0.6 else e.stop_playtime())
         elif kind == 10:
@@ -68,6 +71,10 @@ class Soak(Base):
         elif kind == 13:
             key = r.choice(["ac_profile", "dock_profile", "low_profile"])
             c.set_automation({key: r.choice([None, *profiles]), "hold": r.random() < 0.8})
+        elif kind == 14:
+            self.wifi.present = r.random() < 0.7
+        elif kind == 15:
+            c.reset_profile(r.choice([None, *c.builtins]))
         elif "tdp" in e.originals:  # Steam's own slider, while we hold the limit
             hw.put(f"{AMD}/power1_cap", r.randint(3, 15) * 10**6)
         await e.refresh(force=r.random() < 0.5)
@@ -101,12 +108,15 @@ class Soak(Base):
             await self.eng.tick()
             self.check()
         # The hardware works again: everything must settle without any user action.
+        self.wifi.present = True
         await self.run_for(400)
         self.assertEqual(self.eng.errors, [])
         self.check()
         await self.eng.release()
         self.assertEqual(self.hw.stats(), before, f"seed {seed}")
         self.assertEqual(self.eng.originals, {})
+        self.assertTrue(self.wifi.saving)
+        self.assertTrue(all(s["minutes"] >= 20 and 0 <= s["used"] <= 100 for s in self.cfg.data["sleeps"]))
         self.assertIn(SERVICE, self.sd.active)
 
 

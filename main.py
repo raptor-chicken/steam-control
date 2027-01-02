@@ -1,12 +1,11 @@
 import asyncio
-import copy
 import os
 import re
 import time
 
 import decky
 
-from deck_command.config import DEFAULTS, Config, clean_appid
+from deck_command.config import Config, clean_appid
 from deck_command.engine import Engine
 from deck_command.fan import FLOORS, Fan
 from deck_command.games import Games
@@ -19,15 +18,40 @@ RUN_DIR = "/run/deck-command"
 DAY = 24 * 3600
 
 
+class Wifi:
+    """Wi-Fi power saving, through the iw tool."""
+    async def _device(self):
+        _, out = await run("iw", "dev")
+        found = re.search(r"Interface (\S+)", out)
+        return found.group(1) if found else None
+
+    async def get(self):
+        device = await self._device()
+        if not device:
+            return None
+        _, out = await run("iw", "dev", device, "get", "power_save")
+        return "on" in out.lower().split() if "power save" in out.lower() else None
+
+    async def set(self, on):
+        device = await self._device()
+        if not device:
+            return False
+        code, out = await run("iw", "dev", device, "set", "power_save", "on" if on else "off")
+        if code != 0:
+            decky.logger.warning("wifi: %s", out.strip())
+        return code == 0
+
+
 class Plugin:
     # ---- lifecycle --------------------------------------------------------
     async def _main(self):
         os.makedirs(RUN_DIR, mode=0o755, exist_ok=True)
         self.hw = Hw()
-        self.config = Config(os.path.join(decky.DECKY_PLUGIN_SETTINGS_DIR, "settings.json"))
+        self.config = Config(os.path.join(decky.DECKY_PLUGIN_SETTINGS_DIR, "settings.json"), self.hw.board() == "Galileo")
         self.games = Games(decky.DECKY_USER_HOME)
         self.fan = Fan(self.hw, run, RUN_DIR)
-        self.engine = Engine(self.hw, self.config, self.fan, RUN_DIR, decky.logger, self._notify)
+        self.engine = Engine(self.hw, self.config, self.fan, RUN_DIR, decky.logger, self._notify, wifi=Wifi())
+        self.engine.on_bad_sleep = self._bad_sleep
         self.engine.on_resume = self._restore_extras
         self.repair = Repair(run, decky.DECKY_USER, os.stat(decky.DECKY_USER_HOME).st_uid)
         self.updates = Updates(decky.DECKY_PLUGIN_DIR, decky.DECKY_PLUGIN_RUNTIME_DIR, run)
@@ -52,16 +76,23 @@ class Plugin:
     async def _notify(self, profile, reason):
         await decky.emit("profile_switched", profile, reason)
 
+    async def _bad_sleep(self, used, minutes):
+        await decky.emit("bad_sleep", used, minutes)
+
+    def _wifi_choice(self):
+        """Wi-Fi power saving as it should be now, or None to leave it alone."""
+        return False if "wifi" in self.engine.originals else self.config.data["wifi_powersave"]
+
     async def _restore_extras(self):
         """The LED and Wi-Fi power saving reset on reboot and resume."""
-        led, wifi = self.config.data["led"], self.config.data["wifi_powersave"]
+        led, wifi = self.config.data["led"], self._wifi_choice()
         if led is not None and self.hw.get_led() not in (None, led):
             try:
                 self.hw.set_led(led)
             except OSError as e:
                 decky.logger.warning("led: %s", e)
         if wifi is not None:
-            await self._write_wifi(wifi)
+            await self.engine.wifi.set(wifi)
 
     # ---- state ------------------------------------------------------------
     async def get_state(self):
@@ -69,6 +100,7 @@ class Plugin:
         return {
             "config": d,
             "caps": self.hw.capabilities(),
+            "builtin": self.config.builtin_view(),
             "floors": FLOORS,
             "active": e.active,
             "reason": e.reason,
@@ -83,8 +115,13 @@ class Plugin:
         }
 
     async def get_telemetry(self):
-        return {**self.hw.telemetry(), "fan_target": self.fan.target, "playtime": self.engine.playtime_view(),
+        sleeps = self.config.data["sleeps"]
+        return {**self.hw.telemetry(), "last_sleep": sleeps[-1]["end"] if sleeps else None, "fan_target": self.fan.target, "playtime": self.engine.playtime_view(),
                 "active": self.engine.active, "reason": self.engine.reason, "auto": self.engine.auto_active()}
+
+    async def check_profile(self):
+        """Reads every setting of the profile in use back from the hardware."""
+        return {"active": self.engine.active, "checks": await self.engine.checks()}
 
     async def _changed(self):
         await self.engine.refresh(force=True)
@@ -122,6 +159,10 @@ class Plugin:
         self.config.delete_profile(pid)
         return await self._changed()
 
+    async def reset_profile(self, pid):
+        self.config.reset_profile(pid)
+        return await self._changed()
+
     async def save_curve(self, cid, name, points):
         self.config.save_curve(cid, name, points)
         return await self._changed()
@@ -136,9 +177,7 @@ class Plugin:
 
     async def reset_settings(self):
         self.engine.playtime = None
-        self.config.data = copy.deepcopy(DEFAULTS)
-        self.config.warning = ""
-        self.config.save()
+        self.config.reset()
         return await self._changed()
 
     # ---- battery ----------------------------------------------------------
@@ -236,31 +275,16 @@ class Plugin:
         return await self.get_state()
 
     # ---- system -----------------------------------------------------------
-    async def _wifi_device(self):
-        _, out = await run("iw", "dev")
-        found = re.search(r"Interface (\S+)", out)
-        return found.group(1) if found else None
-
-    async def _write_wifi(self, on):
-        device = await self._wifi_device()
-        if not device:
-            return False
-        code, out = await run("iw", "dev", device, "set", "power_save", "on" if on else "off")
-        if code != 0:
-            decky.logger.warning("wifi: %s", out.strip())
-        return code == 0
-
     async def system_info(self):
-        device = await self._wifi_device()
-        wifi = None
-        if device:
-            _, out = await run("iw", "dev", device, "get", "power_save")
-            wifi = "on" in out.lower().split() if "power save" in out.lower() else None
+        wifi = await self.engine.wifi.get()
         code, _ = await run("systemctl", "is-active", "--quiet", "sshd.service")
-        return {**self.hw.info(), "wifi_powersave": wifi, "ssh": code == 0, "version": decky.DECKY_PLUGIN_VERSION}
+        return {**self.hw.info(), "wifi_powersave": wifi, "wifi_held": "wifi" in self.engine.originals,
+                "ssh": code == 0, "version": decky.DECKY_PLUGIN_VERSION}
 
     async def set_wifi_powersave(self, on):
-        if not await self._write_wifi(bool(on)):
+        if "wifi" in self.engine.originals:
+            raise ValueError("The profile in use keeps Wi-Fi awake")
+        if not await self.engine.wifi.set(bool(on)):
             raise ValueError("Could not change Wi-Fi power saving")
         self.config.data["wifi_powersave"] = bool(on)
         self.config.save()
@@ -269,8 +293,8 @@ class Plugin:
     async def fix(self, what):
         decky.logger.info("restarting %s", what)
         message = await self.repair.fix(what)
-        if what == "wifi" and self.config.data["wifi_powersave"] is not None:
-            await self._write_wifi(self.config.data["wifi_powersave"])
+        if what == "wifi" and self._wifi_choice() is not None:
+            await self.engine.wifi.set(self._wifi_choice())
         return message
 
     async def set_ssh(self, on):

@@ -5,7 +5,7 @@ import type { Points, Reason } from "./api";
 // Every screen is meant to fit the Quick Access panel without scrolling. Steam's own
 // fields are tall, so only sliders use them; everything else is one of the tiles below.
 export const CSS = `
-.dc { padding: 0 12px; color: #fff; }
+.dc { padding: 0 12px; color: #fff; line-height: 1.3; }
 .dc button { box-sizing: border-box; min-width: 0 !important; margin: 0 !important; border-radius: 6px; line-height: 1.25 !important; color: #fff; }
 .dc button * { pointer-events: none; }
 .dc-line { display: flex; gap: 6px; margin-bottom: 6px; }
@@ -19,6 +19,7 @@ export const CSS = `
 .dc button.dc-cell b, .dc button.dc-cell i { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: normal; }
 .dc button.dc-cell b { font-size: 14px; font-weight: 600; }
 .dc button.dc-cell i { font-size: 12px; line-height: 1.4; color: #c7d0d9; }
+.dc button.dc-cell.dc-slim { min-height: 36px; padding: 0 10px !important; }
 .dc button.dc-cell.dc-wrap i { white-space: normal; }
 .dc button.dc-plain { width: auto; height: 36px !important; min-height: 0; padding: 0 8px !important; text-align: center; font-size: 14px; font-weight: 500; background: rgba(255,255,255,.1) !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dc button.dc-small { height: 32px !important; padding: 0 !important; font-size: 12.5px; }
@@ -32,13 +33,15 @@ export const CSS = `
 .dc button.dc-back { flex: none; width: 38px; height: 34px !important; padding: 0 !important; font-size: 20px; background: rgba(255,255,255,.1) !important; }
 .dc-head b { font-size: 16px; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dc-label { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; color: #c7d0d9; margin: 2px 0 6px; }
-.dc-label b { color: #fff; font-weight: 600; flex: none; }
+.dc-label b { color: #fff; font-weight: 600; flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dc-label span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dc-stat { background: rgba(255,255,255,.05); border-radius: 6px; padding: 4px 9px; }
 .dc-stat b { display: block; font-size: 17px; line-height: 1.25; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .dc-stat span { display: block; font-size: 12px; color: #c7d0d9; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dc-note { font-size: 13px; line-height: 1.4; color: #c7d0d9; margin: 2px 0 8px; overflow-wrap: anywhere; }
+.dc-line-note { font-size: 13px; color: #c7d0d9; margin: -3px 0 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dc-warn { font-size: 13px; line-height: 1.35; color: #ffdb8a; background: rgba(255,190,60,.14); border-radius: 6px; padding: 7px 10px; margin-bottom: 6px; }
+.dc-good { color: #8fd66a; } .dc-bad { color: #ffdb8a; }
 .dc-pager > div { align-self: center; text-align: center; font-size: 13px; color: #c7d0d9; }
 .dc-graph { display: block; width: 100%; touch-action: none; margin-bottom: 4px; }
 /* Last, so focus wins over every other button style. The blue edge marks a focused choice that is also the current one. */
@@ -88,11 +91,11 @@ export function Cell({ label, value, onClick, disabled }: { label: string; value
 }
 
 /** An on/off setting that flips when pressed. */
-export const Switch = ({ label, hint, on, onChange, disabled }: {
-  label: string; hint?: string; on: boolean; onChange: (on: boolean) => void; disabled?: boolean;
+export const Switch = ({ label, hint, on, onChange, disabled, slim }: {
+  label: string; hint?: string; on: boolean; onChange: (on: boolean) => void; disabled?: boolean; slim?: boolean;
 }) => (
   <Grid cols={1}>
-    <DialogButton className={`dc-cell dc-wrap${on ? " dc-on" : ""}`} aria-pressed={on} aria-label={label} disabled={disabled} onClick={() => onChange(!on)}>
+    <DialogButton className={`dc-cell dc-wrap${slim ? " dc-slim" : ""}${on ? " dc-on" : ""}`} aria-pressed={on} aria-label={label} disabled={disabled} onClick={() => onChange(!on)}>
       <div><b>{label}</b>{hint && <i>{hint}</i>}</div><span className="dc-pill">{on ? "ON" : "OFF"}</span>
     </DialogButton>
   </Grid>
@@ -107,12 +110,14 @@ export const Buttons = ({ items, cols, busy }: { items: Action[]; cols?: number;
 );
 
 export interface Choice { data: any; label: string }
-export const Choices = ({ options, value, onPick, cols = 1, small, disabled }: {
-  options: Choice[]; value: any; onPick: (value: any) => void; cols?: number; small?: boolean; disabled?: boolean;
+/** `onLook` hears which choice has focus. Steam reports that itself when a controller moves; a mouse or keyboard sends the usual event. */
+export const Choices = ({ options, value, onPick, onLook, cols = 1, small, disabled }: {
+  options: Choice[]; value: any; onPick: (value: any) => void; onLook?: (value: any) => void; cols?: number; small?: boolean; disabled?: boolean;
 }) => (
   <Grid cols={cols}>
     {options.map((o) => (
       <DialogButton key={String(o.data)} className={`dc-plain${small ? " dc-small" : cols === 3 ? " dc-tight" : ""}${o.data === value ? " dc-on" : ""}`} aria-pressed={o.data === value}
+        {...(onLook && { onGamepadFocus: () => onLook(o.data), onGamepadBlur: () => onLook(null), onFocus: () => onLook(o.data), onBlur: () => onLook(null) })}
         disabled={disabled} onClick={() => onPick(o.data)}>{o.label}</DialogButton>
     ))}
   </Grid>

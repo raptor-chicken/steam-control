@@ -1,5 +1,13 @@
 # What's new
 
+## 1.4.0
+
+- Sleep report: see what the Deck used while asleep, with a warning when it's high (Battery tab).
+- Better profiles, tuned for LCD and OLED. Ones you edited stay as they are.
+- Home says what each profile is for. Power > Editing > About explains its settings and how long a charge lasts.
+- The About page reads each setting back from your Deck and marks it with a check, so you can see it works.
+- Streaming keeps Wi-Fi awake. Profiles can be reset or brought back.
+
 ## 1.3.0
 
 - Auto power: gives each game only the power it needs. Try the new profile on Home.

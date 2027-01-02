@@ -84,8 +84,16 @@ async def fake_run(*args, **_):
     return await systemd(*args)
 
 main.Hw, main.run, main.RUN_DIR = lambda: deck, fake_run, str(tmp / "run")
-if not hasattr(time, "CLOCK_BOOTTIME"):
-    engine.Clock.boot = lambda self: time.monotonic()
+asleep = 0.0
+engine.Clock.boot = lambda self: time.monotonic() + asleep
+
+
+def sleep(minutes, percent):
+    """Pretend the Deck slept this long and lost this much charge."""
+    global asleep
+    full = deck.read_int(f"{BAT}/charge_full")
+    deck.put(f"{BAT}/charge_now", int(deck.read_int(f"{BAT}/charge_now") - full * percent / 100))
+    asleep += minutes * 60
 
 steamapps = tmp / "home/.local/share/Steam/steamapps"
 for appid, name in {"1145360": "Hades", "1245620": "ELDEN RING", "413150": "Stardew Valley", "1": "Proton 9.0"}.items():
@@ -109,8 +117,7 @@ def simulate():
                   f"{AMD}/power1_average": int(watts * 1e6), f"{EC}/fan1_input": target if target > 10 else int(heat * 55),
                   f"{BAT}/current_now": int((watts + 5) / 7.7 * 1e6),
                   # A game that needs about 9 W: less power keeps the GPU busier.
-                  f"{AMD}/device/gpu_busy_percent": int(min(100, 62 * (15 / (deck.get_tdp() or 15)) ** 0.55 + 5 * math.sin(t / 5))),
-                  "proc/stat": f"cpu {int(t * 35)} 0 0 {int(t * 65)} 0 0 0 0"}
+                  f"{AMD}/device/gpu_busy_percent": int(min(100, 62 * (15 / (deck.get_tdp() or 15)) ** 0.55 + 5 * math.sin(t / 5)))}
         for rel, value in values.items():
             try:
                 deck.put(rel, value)
@@ -153,11 +160,17 @@ class Handler(BaseHTTPRequestHandler):
         if name == "sim":  # let a test change the pretend hardware
             deck.put(*args)
             out = {"ok": True, "result": None}
+        elif name == "sleep":
+            sleep(*args)
+            out = {"ok": True, "result": None}
         elif name == "commands":
             out = {"ok": True, "result": commands}
         else:
             try:
                 assert not name.startswith("_")
+                if name == "get_telemetry":  # the CPU counter of a real Deck moves between any two readings
+                    ticks = time.time_ns() // 1000
+                    deck.put("proc/stat", f"cpu {ticks * 35} 0 0 {ticks * 65} 0 0 0 0")
                 result = asyncio.run_coroutine_threadsafe(getattr(plugin, name)(*args), loop).result(30)
                 out = {"ok": True, "result": result}
             except Exception as e:

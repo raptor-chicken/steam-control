@@ -12,7 +12,7 @@ import { Games } from "./tabs/Games";
 import { Home } from "./tabs/Home";
 import { Power } from "./tabs/Power";
 import { System } from "./tabs/System";
-import { CSS, forgetOpened, Note, reasonText, Warning } from "./ui";
+import { CSS, forgetOpened, hours, Note, reasonText, Warning } from "./ui";
 
 export interface TabProps {
   state: State;
@@ -81,6 +81,10 @@ export default definePlugin(() => {
     api.getState().then(setState).catch(() => {});
   };
   const updateListener = addEventListener<[version: string]>("update_available", onUpdate);
+  const onBadSleep = (used: number, minutes: number) => {
+    toaster.toast({ title: `Sleep used ${Math.round(used)}% in ${hours(minutes / 60)}`, body: "That's high. See the Battery tab." });
+  };
+  const sleepListener = addEventListener<[used: number, minutes: number]>("bad_sleep", onBadSleep);
   return {
     name: "Deck Command",
     titleView: <div className={staticClasses.Title}>Deck Command</div>,
@@ -92,6 +96,7 @@ export default definePlugin(() => {
       keeper.leave();
       removeEventListener("profile_switched", listener);
       removeEventListener("update_available", updateListener);
+      removeEventListener("bad_sleep", sleepListener);
     },
   };
 });

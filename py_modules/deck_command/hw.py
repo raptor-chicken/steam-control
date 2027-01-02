@@ -173,10 +173,16 @@ class Hw:
         self.write(f"{CPU}/smt/control", "on" if on else "off")
 
     def get_boost(self):
-        return {"1": True, "0": False}.get(self.read(f"{CPU}/cpufreq/boost"))
+        value = self.read(f"{CPU}/cpufreq/boost")
+        # Some kernels only have a switch per core.
+        return {"1": True, "0": False}.get(self._policy0("boost") if value is None else value)
 
     def set_boost(self, on):
-        self.write(f"{CPU}/cpufreq/boost", "1" if on else "0")
+        value = "1" if on else "0"
+        if self.exists(f"{CPU}/cpufreq/boost"):
+            self.write(f"{CPU}/cpufreq/boost", value)
+        else:
+            self._write_policies("boost", value)
 
     def get_cpu_limits(self):
         low, high = self._policy0("cpuinfo_min_freq"), self._policy0("cpuinfo_max_freq")
@@ -189,6 +195,11 @@ class Hw:
             low = self.read_int(f"{policy}/cpuinfo_min_freq")
             if high and low:
                 self.write(f"{policy}/scaling_max_freq", high if mhz is None else max(low, min(high, int(mhz) * 1000)))
+
+    def get_cpu_max(self):
+        """The cap in MHz, also when it is as high as the CPU can go."""
+        cap = self._policy0("scaling_max_freq")
+        return int(cap) // 1000 if cap else None
 
     def governors(self):
         return (self._policy0("scaling_available_governors") or "").split()

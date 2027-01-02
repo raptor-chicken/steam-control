@@ -24,7 +24,7 @@ See [what's new](CHANGELOG.md). Installed from a GitHub release, Deck Command lo
 press **Check for updates** under System > Updates. The System tab turns yellow when one is ready. It downloads the zip, checks it against GitHub's SHA-256, and only then
 opens Decky's install prompt. Profiles and fan curves are kept.
 
-To publish a version: raise `version` in `package.json` (`npm version 1.3.0 --no-git-tag-version`), add a section for it
+To publish a version: raise `version` in `package.json` (`npm version 1.4.0 --no-git-tag-version`), add a section for it
 to `CHANGELOG.md`, and push to `main`. GitHub tests it, builds the zip and creates the release. The repository must be public.
 
 Anyone who can push to the repository can run code on your Deck as root, so protect that account with two-factor login.
@@ -33,14 +33,38 @@ Anyone who can push to the repository can run code on your Deck as root, so prot
 
 | Tab | What it does |
 | --- | --- |
-| Home | Pick a profile, give the running game its own, live readings |
-| Power | Profiles: power limit (3-15 W), GPU range, CPU cap, boost, SMT, energy preference, governor, fan curve. Auto power. Automatic switching on a TV or monitor, charger or low battery |
+| Home | Pick a profile, with a line on what each is for, give the running game its own, live readings |
+| Power | Profiles: power limit (3-15 W), GPU range, CPU cap, boost, SMT, energy preference, governor, fan curve, Wi-Fi kept awake. Auto power. Automatic switching on a TV or monitor, charger or low battery |
 | Fan | Draw fan curves by touch or slider, with the live fan speed on the graph |
-| Battery | Health, charge limit, playtime target, and the real power use of each game |
+| Battery | Health, sleep report, charge limit, playtime target, and the real power use of each game |
 | Games | Own profile, brightness and volume, Proton version, resolution, launch option switches, shader cache, Proton file reset with backup |
 | System | Brightness, volume and power light, power menu, updates, restarting sound, Wi-Fi or Bluetooth, Wi-Fi power saving, SSH, storage clean-up |
 
 Which profile wins: low battery, then the game's own, then TV or monitor, then charger, then your default.
+
+### Built-in profiles
+
+| Profile | For | LCD | OLED | Also |
+| --- | --- | --- | --- | --- |
+| Eco | 2D and light indie games | 5 W | 6 W | GPU up to 800 MHz, boost off |
+| Balanced | Most games | 10 W | 11 W | |
+| Performance | Demanding 3D games | 15 W | 15 W | Boost on, processor set to go for speed |
+| Streaming | Moonlight, Steam Link, video | 5 W | 6 W | GPU up to 800 MHz, boost off, Wi-Fi kept awake |
+| Emulation | Emulators | 12 W | 13 W | GPU up to 1200 MHz, boost on |
+| Auto power | Finds the lowest limit each game needs | up to 15 W | up to 15 W | |
+
+These are starting points based on what owners report, not lab results, so adjust them to your games. Everything a profile
+doesn't set stays with Steam. Home describes the profile you highlight. Open Power > Editing > About
+to see what its settings do, how long a full charge lasted with it on your own Deck, and to reset it or bring back deleted ones.
+
+**Is it really doing something?** Every setting is read back from the hardware after it is written. For the profile in use, the About
+page marks each one: a check means the Deck confirms it, a cross says why not (no such control, refused, or changed by something else).
+It also shows what the chip uses next to its limit. A power limit only makes a difference in games that want more than it allows. Performance is
+close to stock, because 15 W and boost are already the default: it lifts lower limits set in Steam and tells the processor to go for speed.
+
+**Sleep report:** after a sleep on battery of 20 minutes or more, the Battery tab shows what it used. There is no official
+figure, so the verdict follows what owners report: up to 1% per hour is normal and 2% or more is high. Sleeps with
+the charger connected before or after are left out, because their drain can't be known.
 
 **Auto power:** choose the Auto power profile, or set any profile's power limit to Auto. While a game runs, it looks at how
 busy the GPU and the busiest CPU thread are, lowers the limit step by step while there is room, and raises it within seconds

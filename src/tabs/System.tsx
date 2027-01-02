@@ -110,7 +110,7 @@ export function System({ state }: TabProps) {
   if (view === "network") {
     return (
       <Detail title="Network" onBack={back}>
-        {info?.wifi_powersave != null && <Switch label="Wi-Fi power saving" hint="Turn off for smoother streaming and online play" on={info.wifi_powersave} onChange={(on) => refresh(api.setWifiPowersave(on))} />}
+        {info?.wifi_powersave != null && <Switch label="Wi-Fi power saving" hint={info.wifi_held ? "Off while the profile in use keeps Wi-Fi awake" : "Turn off for smoother streaming and online play"} disabled={info.wifi_held} on={info.wifi_powersave} onChange={(on) => refresh(api.setWifiPowersave(on))} />}
         {info && <Switch label="Remote access (SSH)" hint="Lets computers on your network log in. Set a password in desktop mode first" on={info.ssh}
           onChange={(on) => on
             ? confirm("Turn on remote access?", "Anyone on your network who knows your Deck's password can log in. It stays on after a restart.", "Turn on", () => void refresh(api.setSsh(true)))
@@ -136,7 +136,7 @@ export function System({ state }: TabProps) {
         {info && <Note>{info.model}<br />{info.os}<br />Kernel {info.kernel ?? "unknown"}<br />BIOS {info.bios ?? "unknown"}<br />Deck Command {state.update.current}</Note>}
         <Buttons items={[{
           label: "Reset everything",
-          onClick: () => confirm("Reset Deck Command?", "Deletes your profiles, fan curves, game choices and power use history. Your games are not touched.", "Reset", () => update(api.resetSettings()), true),
+          onClick: () => confirm("Reset Deck Command?", "Deletes your profiles, fan curves, game choices, power use and sleep history. Your games are not touched.", "Reset", () => update(api.resetSettings()), true),
         }]} />
       </Detail>
     );

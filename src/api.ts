@@ -14,6 +14,8 @@ export interface Profile {
   fan: string | null;
   /** Find the lowest limit the game is happy with. tdp is then the most it may use. */
   auto: boolean;
+  /** Stop Wi-Fi from napping between packets while this profile runs. */
+  wifi_awake: boolean;
 }
 export type Points = [temp: number, rpm: number][];
 export interface Curve { name: string; points: Points }
@@ -24,9 +26,14 @@ export interface Automation {
   low_percent: number;
   hold: boolean;
   notify: boolean;
+  sleep_warn: boolean;
 }
 export interface Game { appid: string; name: string }
 export interface Insight { name: string; watts: number; minutes: number; temp: number }
+/** One sleep on battery: when it ended (seconds), how long it took and the percent it used. */
+export interface Sleep { end: number; minutes: number; used: number; game: string }
+/** missing: this Deck has no such control. changed: something else, such as Steam, changed it. */
+export type Check = "ok" | "missing" | "failed" | "changed";
 export type Reason = "default" | "game" | "docked" | "charger" | "low_battery" | "paused";
 export interface Playtime {
   hours: number;
@@ -46,6 +53,9 @@ export interface State {
     games: Record<string, { name: string; profile: string }>;
     levels: Record<string, Levels & { name: string }>;
     insights: Record<string, Insight>;
+    /** Measured power use per profile, in games on battery. */
+    profile_use: Record<string, { watts: number; minutes: number }>;
+    sleeps: Sleep[];
     updates: { auto: boolean };
   };
   caps: {
@@ -63,6 +73,7 @@ export interface State {
     charge_limit: boolean;
     led: boolean;
   };
+  builtin: { about: Record<string, string>; missing: string[]; changed: string[] };
   floors: Record<string, number>;
   active: string;
   reason: Reason;
@@ -99,6 +110,8 @@ export interface Telemetry {
   battery: Battery | null;
   on_ac: boolean;
   tdp: number | null;
+  /** When the newest sleep in the report ended. */
+  last_sleep: number | null;
   playtime: Playtime | null;
   active: string;
   reason: Reason;
@@ -117,6 +130,8 @@ export interface SystemInfo {
   os: string;
   kernel: string | null;
   wifi_powersave: boolean | null;
+  /** The profile in use keeps Wi-Fi awake, so the switch has no say now. */
+  wifi_held: boolean;
   ssh: boolean;
   version: string;
 }
@@ -133,6 +148,10 @@ export const api = {
   setGameLevels: callable<[string, string, Levels | null], State>("set_game_levels"),
   saveProfile: callable<[string | null, Profile], State>("save_profile"),
   deleteProfile: callable<[string], State>("delete_profile"),
+  /** Reads the settings of the profile in use back from the hardware. */
+  checkProfile: callable<[], { active: string; checks: Record<string, Check> }>("check_profile"),
+  /** One built-in profile as it came, or with null every built-in one that was deleted. */
+  resetProfile: callable<[string | null], State>("reset_profile"),
   saveCurve: callable<[string | null, string, Points], State>("save_curve"),
   deleteCurve: callable<[string], State>("delete_curve"),
   setAutomation: callable<[Partial<Automation>], State>("set_automation"),

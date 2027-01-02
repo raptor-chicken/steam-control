@@ -6,7 +6,7 @@ window.e2e = async () => {
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const label = (text) => [...document.querySelectorAll(`[aria-label="${text}"]`)].pop();
   const button = (text) => [...document.querySelectorAll("button")].filter((b) => b.textContent === text).pop();
-  const tap = (el) => { el.focus(); el.click(); }; // a real press moves focus first
+  const tap = (el) => { padFocus(el); el.click(); }; // a real press moves focus first
   const press = async (text) => { tap(button(text)); await wait(350); };
   const tab = async (name) => { tap(document.querySelector(`.dc-tab[aria-label="${name}"]`)); await wait(350); };
   const open = async (name) => { tap(label(name)); await wait(250); };
@@ -26,7 +26,7 @@ window.e2e = async () => {
     seen.push(name);
     if (over > 0) tall.push(`${name} +${over}px`);
     // Labels and button texts are ours, so they must never be cut off. Values can hold any name.
-    for (const t of document.querySelectorAll(".dc button.dc-plain, .dc button i, .dc-tab span, .dc-stat span, .dc-head b"))
+    for (const t of document.querySelectorAll(".dc button.dc-plain, .dc button i, .dc-tab span, .dc-stat span, .dc-head b, .dc-label b"))
       if (t.scrollWidth > t.clientWidth + 1 || t.scrollHeight > t.clientHeight + 3) cut.add(`${name}: ${t.textContent}`);
   };
   const tdp = async () => (await call("get_telemetry")).tdp;
@@ -35,13 +35,49 @@ window.e2e = async () => {
   await call("reset_settings");
   await call("sim", "sys/class/power_supply/BAT1/charge_full", 5252000); // 101% of its rated size
   await tab("Home");
+  // Every profile is described in full while its button has focus
+  const described = () => document.querySelector(".dc-line-note");
+  const home = [];
+  for (const b of document.querySelectorAll(".dc button.dc-plain")) {
+    padFocus(b);
+    await wait(60);
+    home.push(described().textContent);
+    if (document.querySelector(".dc-label b").textContent !== b.textContent || described().scrollWidth > described().clientWidth) home.push(`bad: ${b.textContent}`);
+  }
+  check("each profile has its own full description", [home.length, new Set(home).size, home.filter((d) => d.startsWith("bad"))], [7, 7, []]);
+  check("looking doesn't switch", (await state()).active, "steam");
+  // Switching must go straight from the old profile to the new one, also when the Deck is slow or presses come quickly
+  const fetchNow = window.fetch;
+  window.fetch = async (...a) => { const r = await fetchNow(...a); if (String(a[0]).includes("profile")) await wait(150); return r; };
+  const shownNow = () => [document.querySelector(".dc-label").textContent, described().textContent, document.querySelector(".dc button.dc-plain.dc-on")?.textContent].join(" / ");
+  const record = async (names, gap) => {
+    const seenTexts = [];
+    const watch = new MutationObserver(() => { const now = shownNow(); if (seenTexts[seenTexts.length - 1] !== now) seenTexts.push(now); });
+    watch.observe(document.getElementById("root"), { subtree: true, childList: true, attributes: true, characterData: true });
+    for (const name of names) { padFocus(button(name)); await wait(gap); button(name).click(); await wait(gap); }
+    await wait(700);
+    watch.disconnect();
+    return seenTexts.map((text) => names.find((name) => text.startsWith(name)) + (text.includes("Press to use") ? "?" : ""));
+  };
+  check("a switch shows no old profile in between", await record(["Eco", "Performance", "Balanced"], 300), ["Eco?", "Eco", "Performance?", "Performance", "Balanced?", "Balanced"]);
+  check("nor do quick presses", await record(["Eco", "Streaming", "Performance"], 40), ["Eco?", "Eco", "Streaming?", "Streaming", "Performance?", "Performance"]);
+  window.fetch = fetchNow;
+  check("the last press wins", (await state()).active, "performance");
   await press("Eco");
-  check("choosing Eco limits power", await tdp(), 5);
+  check("choosing Eco limits power, as an OLED Deck needs it", await tdp(), 6);
 
   await tab("Power");
   fits("Power");
   await open("Editing, in use now");
   fits("Choose a profile");
+  await open("About Eco");
+  fits("About a profile");
+  await wait(1700);
+  check("and every setting is confirmed by the hardware", [document.querySelectorAll(".dc-good").length, document.querySelectorAll(".dc-bad").length], [4, 0]);
+  check("with the live limit", document.body.textContent.includes("6 WLimit now"), true);
+  check("a profile is explained", document.body.textContent.includes("Light 2D games"), true);
+  await back();
+  check("B returns to the chooser", document.activeElement.getAttribute("aria-label"), "About Eco");
   await press("New");
   input(label("Name"), "Flight");
   await wait(50);
@@ -52,7 +88,12 @@ window.e2e = async () => {
   await press("Steam decides");
   await back();
   check("B returns to the tile it came from", document.activeElement.getAttribute("aria-label"), "GPU clock");
-  for (const name of ["CPU speed cap", "CPU boost", "CPU threads (SMT)", "CPU energy", "CPU governor", "Fan curve"]) { await open(name); fits(name); await back(); }
+  for (const name of ["CPU speed cap", "CPU boost", "CPU threads (SMT)", "Wi-Fi", "Fan curve"]) { await open(name); fits(name); await back(); }
+  await open("Advanced CPU");
+  fits("Advanced CPU");
+  for (const name of ["CPU energy", "CPU governor"]) { await open(name); fits(name); await back(); check(`B goes from ${name} to Advanced CPU`, document.activeElement.getAttribute("aria-label"), name); }
+  await back();
+  check("and then to the profile", document.activeElement.getAttribute("aria-label"), "Advanced CPU");
   await open("Automatic switching");
   await choose("When battery is low", "Eco");
   fits("Automatic switching");
@@ -68,12 +109,48 @@ window.e2e = async () => {
   await tab("Home"); // leave before the save delay ends
   await wait(300);
   check("a fast slider edit survives leaving the tab", (await state()).config.profiles.flight.tdp, 9);
-  check("editing another profile leaves the active one alone", await tdp(), 5);
+  check("editing another profile leaves the active one alone", await tdp(), 6);
 
+  // A profile that uses every setting
+  const flight = (await state()).config.profiles.flight;
+  await call("save_profile", "flight", { ...flight, gpu_min: 200, gpu_max: 900, cpu_max: 2400, boost: false, smt: false, epp: "power", wifi_awake: true, fan: "quiet" });
   await press("Flight");
+  fits("Home, own profile");
+  await tab("Power");
+  await open("Editing, in use now");
+  await open("About Flight");
+  fits("About a profile with every setting");
+  await wait(1700);
+  check("and all confirmed", [document.querySelectorAll(".dc-good").length, document.querySelectorAll(".dc-bad").length], [8, 0]);
+  check("all of them are explained", document.querySelectorAll(".dc-note div").length, 9);
+  await call("save_profile", "flight", flight);
+  await tab("Home");
+  // Resetting and restoring built-in profiles
+  await call("save_profile", "eco", { ...(await state()).config.profiles.eco, tdp: 4 });
+  await call("delete_profile", "emulation");
+  await press("Eco"); // also brings the panel up to date
+  await tab("Power");
+  await open("Editing, in use now");
+  await open("About Eco");
+  fits("About a changed profile");
+  await press("Reset to default");
+  await press("Reset");
+  await press("Restore deleted");
+  check("built-in profiles can be reset and restored", [await state()].map((s) => [s.config.profiles.eco.tdp, s.config.profiles.emulation.tdp])[0], [6, 13]);
+  await tab("Home");
+  await press("Streaming");
+  check("streaming keeps Wi-Fi awake", [await call("system_info")].map((i) => [i.wifi_powersave, i.wifi_held])[0], [false, true]);
+  await tab("System");
+  await wait(400);
+  await open("Network");
+  fits("Network while Wi-Fi is kept awake");
+  check("and the Wi-Fi switch says so", [label("Wi-Fi power saving").disabled, document.body.textContent.includes("keeps Wi-Fi awake")], [true, true]);
+  await tab("Home");
+  await press("Flight");
+  check("and lets go afterwards", [await call("system_info")].map((i) => [i.wifi_powersave, i.wifi_held])[0], [true, false]);
   runGame(1145360, "Hades");
   await wait(900);
-  await toggle("Only for this game");
+  await toggle("Only for Hades");
   await press("Performance");
   fits("Home");
   check("game profile applies", [(await state()).active, await tdp()], ["performance", 15]);
@@ -147,6 +224,27 @@ window.e2e = async () => {
   await open("Power use by game");
   fits("Power use by game");
   await back();
+  await open("Last sleep");
+  fits("Sleep report, empty");
+  await back();
+  for (const [minutes, percent] of [[490, 6], [60, 1], [300, 24]]) { await call("sleep", minutes, percent); await wait(11500); }
+  const sleeps = (await state()).config.sleeps;
+  check("sleeps are measured", sleeps.map((s) => [s.minutes, Math.round(s.used)]), [[490, 6], [60, 1], [300, 24]]);
+  check("a bad one is announced", toastLog.some((t) => t.includes("24% in 5h 00m")), true);
+  await tab("Battery");
+  await wait(1700);
+  fits("Battery with a sleep");
+  check("the last sleep is on the Battery tab", value("Last sleep"), "Used 24% in 5h 00m");
+  await open("Last sleep");
+  fits("Sleep report, high");
+  check("and judged", document.body.textContent.includes("That's high."), true);
+  await open("Recent sleeps");
+  fits("Recent sleeps");
+  await back();
+  check("B returns to the report", document.activeElement.getAttribute("aria-label"), "Recent sleeps");
+  await toggle("Warn me when it's high");
+  check("the warning can be turned off", (await state()).config.automation.sleep_warn, false);
+  await back();
   await open("Stop charging at");
   fits("Charge limit");
   slide("Stop charging at", 80);
@@ -160,6 +258,15 @@ window.e2e = async () => {
   await press("Start");
   check("playtime target runs", (await state()).playtime.hours, 6);
   fits("Playtime target, running");
+  runGame(1145360, "Hades");
+  await tab("Home");
+  await wait(900);
+  fits("Home with a game and a playtime target");
+  check("Home shows the time to go", document.body.textContent.includes("Target to go"), true);
+  runGame(null);
+  await wait(900);
+  await tab("Battery");
+  await open("Playtime target");
   await press("Stop");
   check("stopping hands the limit back to the profile", await tdp(), 9);
 
